@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Krikbuzz Live — Match Centre</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#page-home" data-page-link="home" aria-label="Krikbuzz home">KRIK<span>BUZZ</span></a>
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
+    <nav id="primary-nav" aria-label="Main navigation">
+      <a class="active" aria-current="page" href="#home">Home</a>
+      <a href="#matches">Matches</a>
+      <a href="#predictions">Predictions</a>
+      <a href="#leaderboard">Leaderboard</a>
+      <a href="#community">Community</a>
+    </nav>
+    <div class="user"><span class="avatar">G</span><span>Guest fan</span><span class="chev">⌄</span></div>
+  </header>
+  <main>
+    <div class="eyebrow"><span class="live-dot"></span> LIVE SIMULATION</div>
+    <section class="hero" id="matches">
+      <div class="hero-top">
+        <div class="match-meta"><span class="live-pill"><i></i> LIVE</span><span class="innings" id="innings-label">1ST INNINGS</span><span class="format-pill">ONE-DAY · 50 OVERS</span></div>
+        <span class="venue" id="venue">Krikbuzz Simulation Ground</span>
+      </div>
+      <div class="scoreline">
+        <div class="team team-india"><div class="flag india" id="batting-flag" role="img" aria-label="India national flag">IN</div><div><small id="batting-code">BATTING</small><h2 id="batting-team">Waiting</h2></div></div>
+        <div class="match-score">
+          <div class="score-pair batting-right">
+            <div class="score current-score"><small class="score-kicker" id="score-team-label">CURRENT INNINGS</small><div><strong id="score">—</strong><span>/<b id="wickets">—</b></span></div></div>
+            <div class="versus"><span>VS</span></div>
+            <div class="score opponent-score"><strong id="opponent-score">—</strong><div class="overs" id="target-label">BOWLING</div></div>
+          </div>
+          <div class="overs match-rate">OVERS <b id="overs">0.0</b> <span>·</span> CRR <b id="rr">0.00</b></div>
+        </div>
+        <div class="team team-australia"><div class="flag aus" id="bowling-flag" role="img" aria-label="Australia national flag">AU</div><div><small id="bowling-code">BOWLING</small><h2 id="bowling-team">Waiting</h2></div></div>
+      </div>
+      <div class="hero-bottom"><span>Live match centre</span><span id="match-status">Connecting to live match</span><span id="match-result"></span></div>
+    </section>
+    <div class="layout">
+      <div class="left">
+        <section class="card innings-card">
+          <div class="section-title"><div><span class="bar"></span><h3>Batters at the crease</h3></div><span class="muted" id="innings-team">LIVE MATCH</span></div>
+          <div class="players" id="batters"><div class="list-state">Waiting for persisted match state…</div></div>
+          <div class="bowling-unit-heading"><div><span class="bar"></span><h4>Bowling unit</h4></div><span class="muted">LIVE FIGURES</span></div>
+          <div id="bowlers" class="bowler-list"><div class="list-state">Waiting for bowling figures…</div></div>
+        </section>
+        <section class="card">
+          <div class="section-title"><div><span class="bar"></span><h3>Ball by ball</h3></div><span class="live-text">● UPDATING LIVE</span></div>
+          <div class="commentary" id="commentary" aria-live="polite">
+            <span class="mic" aria-hidden="true">◖</span>
+            <div class="commentary-copy">
+              <div class="commentary-heading"><small>COMMENTARY BOX</small><span class="commentary-delivery" id="commentary-delivery">WAITING FOR DELIVERY</span><span class="commentary-on-air">MAYA &amp; RAVI · ON AIR</span></div>
+              <div class="commentary-lines" id="commentary-lines">
+                <p class="commentary-line"><b>Maya</b><span>Waiting for the next delivery.</span></p>
+                <p class="commentary-line"><b>Ravi</b><span>We’ll keep you across the action as the over unfolds.</span></p>
+              </div>
+            </div>
+            <time>LIVE</time>
+          </div>
+          <div class="timeline" id="timeline">
+            <div class="over-label" id="timeline-label">LIVE · BALL-BY-BALL</div>
+            <div class="delivery-timeline" id="balls" tabindex="0" aria-label="Ball-by-ball commentary grouped by over"><span class="ball-state" data-placeholder="true">Waiting for the backend simulator…</span></div>
+          </div>
+        </section>
+        <div class="lower">
+          <section class="card prediction" id="predictions">
+            <div class="section-title"><div><span class="bar"></span><h3>Predict the over</h3></div><span class="points">✦ &nbsp; +10 PTS</span></div>
+            <p id="prediction-question">Choose the runs for the current over.</p>
+            <div class="choices"><button data-bucket="0-5">0–5 <small>QUIET</small></button><button data-bucket="6-10" class="selected">6–10 <small>STEADY</small></button><button data-bucket="11+">11+ <small>EXPLOSIVE</small></button></div>
+            <button class="submit" id="predict">Lock in prediction <span>→</span></button>
+          </section>
+          <section class="card leaderboard" id="leaderboard">
+            <div class="section-title"><div><span class="bar"></span><h3>Fan leaderboard</h3></div><a class="view">LIVE SCORES</a></div>
+            <div class="list-state">Loading leaderboard…</div>
+          </section>
+        </div>
+      </div>
+      <aside>
+        <section class="card chat" id="community">
+          <div class="section-title"><div><span class="bar"></span><h3>Fan zone</h3></div><span class="online"><i></i> LIVE</span></div>
+          <div class="tabs"><b>LIVE CHAT</b><span>BE KIND · KEEP IT CRICKET</span></div>
+          <div id="chatlog" class="chatlog"><div class="list-state">Loading chat…</div></div>
+          <form id="chatform" class="chat-form"><input id="chatinput" placeholder="Say something to the fans…" maxlength="240"><button aria-label="Send">➤</button></form>
+          <div class="chat-hint">CHAT UPDATES ARE SHARED LIVE</div>
+        </section>
+        <section class="card assistant">
+          <div class="ai-head"><span>✧</span><div><b>Ask the Match</b><small>AI MATCH ASSISTANT</small></div><span class="spark">✧</span></div>
+          <p>Ask anything about the live match.</p>
+          <div class="ask-row"><input id="question" placeholder="Who is at the crease?"><button id="ask">↗</button></div>
+          <div id="answer" class="answer"></div>
+        </section>
+        <div class="connection"><i></i> LIVE CONNECTION <span id="conn">Connecting…</span></div>
+      </aside>
+    </div>
+    <footer>© 2025 KRIKBUZZ LIVE <span>LIVE CRICKET COVERAGE</span><span>BALL-BY-BALL UPDATES</span></footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
