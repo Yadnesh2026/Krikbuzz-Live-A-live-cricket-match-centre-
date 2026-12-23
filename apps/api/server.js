@@ -4,9 +4,11 @@ import http from 'node:http';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { Server } from 'socket.io';
+import { createAdapter } from '@socket.io/redis-adapter';
+import { createClient } from 'redis';
 import bcrypt from 'bcryptjs';
-import { User, Match, Delivery, Commentary, Prediction, ChatMessage, PollVote, connectDatabase } from './models.js';
-import { askAI, moderate } from './ai.js';
+import { User, Match, Delivery, Commentary, Prediction, ChatMessage, PollVote, InningsSummary, connectDatabase } from './models.js';
+import { askAI, moderateWithFallback, selectGroundedFactIds } from './ai.js';
 import {
   createMatchState,
   inningsComplete,
@@ -17,6 +19,9 @@ import {
 } from './cricket.js';
 import { assertJwtSecret, signAccessToken, verifyAccessToken } from './auth.js';
 import { hasUnsupportedNumbers } from './grounding.js';
+import { fallbackInningsHighlights, parseInningsHighlights } from './innings-summary.js';
+import { groundedFactCandidates, MATCH_DATA_REFUSAL } from './match-qa.js';
+import { fixtureStatus, sampleFixtures } from './fixtures.js';
 const app = express();
 const httpServer = http.createServer(app);
 const io = new Server(httpServer, { path: '/ws', cors: { origin: process.env.WEB_ORIGIN || '*' } });
@@ -70,6 +75,34 @@ let ticker = null;
 let isTicking = false;
 let groqCommentaryBackoffUntil = 0;
 
+export function createChatRateLimiter({ maxMessages = 5, windowMs = 10_000 } = {}) {
+  const messagesByUser = new Map();
+  return (userId, now = Date.now()) => {
+    const key = String(userId);
+    const messages = (messagesByUser.get(key) || []).filter((timestamp) => now - timestamp < windowMs);
+    if (messages.length >= maxMessages) {
+      return { allowed: false, retryAfterMs: Math.max(1, windowMs - (now - messages[0])) };
+    }
+    messages.push(now);
+    messagesByUser.set(key, messages);
+    return { allowed: true, retryAfterMs: 0 };
+  };
+}
+
+export function isPredictionWindowOpen(matchState, innings, over) {
+  if (!matchState || matchState.inningsStatus !== 'live' || innings !== matchState.inningsInMatch) return false;
+  const currentOver = Math.floor(matchState.legalBalls / 6) + 1;
+  return over === currentOver && matchState.deliveriesInOver === 0;
+}
+
+const canSendChat = createChatRateLimiter();
+
+function inDeliveryQueue(operation) {
+  const result = deliveryQueue.then(operation);
+  deliveryQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
 export function createGroqCommentaryLimiter({ maxRequests = 8, windowMs = 60_000, minIntervalMs = 7_500 } = {}) {
   let requests = [];
   return (now = Date.now()) => {
@@ -96,10 +129,14 @@ function serializeState(value) {
 function match() {
   return {
     id: MATCH_KEY,
-    type: 'LIVE DEMO',
-    venue: 'Krikbuzz Simulation Ground',
+    type: 'ONE DAY INTERNATIONAL',
+    venue: 'Krikbuzz Live Ground',
     ...publicMatchState(state),
   };
+}
+
+function removeDemoWording(text) {
+  return text.replace(/\bdemo\b/gi, 'live match');
 }
 
 function eventFor(nextState) {
@@ -268,7 +305,7 @@ async function requestAiCommentary(event) {
       shotDescription: event.shotDescription,
       fieldingAction: event.fieldingAction,
     });
-    const text = await askAI(`Write 2 to 4 natural, broadcast-style sentences for this one cricket delivery. Use deliveryLabel exactly as the ball position in over.ball notation (for example 25.6 for the sixth ball of the 26th over); mention deliveryInOver for an extra delivery if applicable. Separately describe overs as the completed-overs score value from the overs field (for example 26.0 after ball 25.6). Mention the bowler and batter by name, recorded shotDescription and fieldingAction exactly as supplied, delivery result and totalRuns, and score in runs/wickets format. Include runsRequired and ballsRemaining as integers and requiredRunRate to two decimal places when present. Treat the supplied descriptions as the only available shot and fielding facts. Do not invent any action, player, statistic, field position, pitch condition, intent, or crowd reaction. Use no facts or numbers beyond this JSON: ${evidence}`);
+    const text = removeDemoWording(await askAI(`Write 2 concise, broadcast-style sentences for this one cricket delivery. Use deliveryLabel exactly in over.ball notation; mention deliveryInOver for an extra delivery. Distinguish overs as the completed-overs score in the overs field. Include bowler, batter, supplied shotDescription and fieldingAction exactly, result, totalRuns, score in runs/wickets, and available chase numbers. Do not mention demos or simulations. Do not invent facts. Use only this JSON: ${evidence}`, { maxCompletionTokens: 80 }));
     validateAiCommentary(text, event, evidence);
     await saveCommentary(text, event);
   } catch (error) {
@@ -294,7 +331,7 @@ async function saveMatchState(value) {
         seq: value.seq,
         state: serializeState(value),
         teams: { batting: value.battingTeam, bowling: value.bowlingTeam },
-        venue: 'Krikbuzz Simulation Ground',
+        venue: 'Krikbuzz Live Ground',
       },
     },
     { upsert: true },
@@ -310,14 +347,20 @@ async function settleOver(matchCycle, innings, over) {
   const predictions = await Prediction.find({
     matchKey: MATCH_KEY, matchCycle, innings, over, settledAt: null,
   });
+  let settledCount = 0;
   await Promise.all(predictions.map(async (prediction) => {
     const distance = Math.abs([...bucketSet].indexOf(prediction.bucket) - [...bucketSet].indexOf(bucket));
-    prediction.result = distance === 0 ? 'correct' : distance === 1 ? 'adjacent' : 'miss';
-    prediction.points = distance === 0 ? 10 : distance === 1 ? 3 : 0;
-    prediction.settledAt = new Date();
-    await prediction.save();
+    const result = await Prediction.updateOne(
+      { _id: prediction._id, settledAt: null },
+      { $set: {
+        result: distance === 0 ? 'correct' : distance === 1 ? 'adjacent' : 'miss',
+        points: distance === 0 ? 10 : distance === 1 ? 3 : 0,
+        settledAt: new Date(),
+      } },
+    );
+    settledCount += result.modifiedCount;
   }));
-  if (predictions.length) {
+  if (settledCount) {
     io.to(MATCH_KEY).emit('message', {
       type: 'prediction-result',
       matchCycle,
@@ -325,8 +368,56 @@ async function settleOver(matchCycle, innings, over) {
       over,
       totalRuns,
       bucket,
-      count: predictions.length,
+      count: settledCount,
     });
+  }
+}
+
+async function saveInningsSummary(event, finalState) {
+  if (!storageReady() || event.state?.inningsStatus !== 'completed') return null;
+  const key = { matchKey: MATCH_KEY, matchCycle: event.matchCycle, innings: event.innings };
+  const existing = await InningsSummary.findOne(key).lean();
+  if (existing) return existing;
+  const deliveries = await Delivery.find(key).sort({ seq: 1 }).select('runs totalRuns wicket batterName bowlerName').lean();
+  const fallbackHighlights = fallbackInningsHighlights(finalState, deliveries);
+  const evidence = JSON.stringify({
+    battingTeam: finalState.battingTeam,
+    bowlingTeam: finalState.bowlingTeam,
+    finalScore: `${finalState.runs}/${finalState.wickets}`,
+    overs: finalState.overs,
+    verifiedHighlights: fallbackHighlights,
+  });
+  let highlights = fallbackHighlights;
+  let source = 'fallback';
+  if (process.env.GROQ_API_KEY && process.env.GROQ_ENABLED !== 'false') {
+    try {
+      const response = await askAI(`Rewrite these verified cricket innings facts as exactly three short broadcast-style highlights. Return only a JSON array containing exactly three strings. Do not add players, numbers, events, or facts. Facts: ${evidence}`, { maxCompletionTokens: 140 });
+      highlights = parseInningsHighlights(removeDemoWording(response), evidence);
+      source = 'ai';
+    } catch (error) {
+      console.warn(`AI innings summary fallback: ${error.message}`);
+    }
+  }
+  try {
+    const summary = await InningsSummary.findOneAndUpdate(
+      key,
+      { $setOnInsert: {
+        ...key,
+        battingTeam: finalState.battingTeam,
+        bowlingTeam: finalState.bowlingTeam,
+        runs: finalState.runs,
+        wickets: finalState.wickets,
+        legalBalls: finalState.legalBalls,
+        highlights,
+        source,
+      } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    ).lean();
+    io.to(MATCH_KEY).emit('message', { type: 'innings-summary', matchKey: MATCH_KEY, summary });
+    return summary;
+  } catch (error) {
+    if (error.code === 11000) return InningsSummary.findOne(key).lean();
+    throw error;
   }
 }
 
@@ -400,13 +491,14 @@ async function persistDelivery(input) {
     });
   }
   void requestAiCommentary(event);
+  if (event.state.inningsStatus === 'completed') {
+    void saveInningsSummary(event, saved).catch((error) => console.error(`Innings summary persistence failed: ${error.message}`));
+  }
   return event;
 }
 
 function deliver(input) {
-  const result = deliveryQueue.then(() => persistDelivery(input));
-  deliveryQueue = result.then(() => undefined, () => undefined);
-  return result;
+  return inDeliveryQueue(() => persistDelivery(input));
 }
 
 async function restoreState() {
@@ -487,13 +579,38 @@ io.on('connection', (socket) => {
   });
 });
 
-app.get('/api/health', (_req, res) => res.json({
-  ok: true,
-  database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
-  matchKey: MATCH_KEY,
-  matchCycle: state.matchCycle,
-  seq: state.seq,
+async function loadFixtures() {
+  return sampleFixtures().map((fixture) => ({ ...fixture, status: fixtureStatus(fixture) }));
+}
+
+app.get('/api/fixtures', asyncRoute(async (_req, res) => {
+  const fixtures = await loadFixtures();
+  res.json({
+    fixtures,
+    source: 'krikbuzz-sample-fixtures',
+    sourceConfigured: true,
+    sample: true,
+    updatedAt: new Date().toISOString(),
+    stale: false,
+    error: null,
+  });
 }));
+
+app.get('/api/fixtures/:id', asyncRoute(async (req, res) => {
+  const fixtures = await loadFixtures();
+  const fixture = fixtures.find((item) => item.externalId === req.params.id);
+  if (!fixture) return res.status(404).json({ error: 'Sample fixture not found' });
+  res.json(fixture);
+}));
+
+app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
+app.get('/api/ready', (_req, res) => {
+  const connected = mongoose.connection.readyState === 1;
+  res.status(connected ? 200 : 503).json({
+    status: connected ? 'ready' : 'not_ready',
+    database: connected ? 'connected' : 'disconnected',
+  });
+});
 
 app.get('/api/matches', (_req, res) => res.json([match()]));
 app.get('/api/matches/:id', (req, res) => {
@@ -516,6 +633,15 @@ app.get('/api/commentary', withOptionalAuth, asyncRoute(async (_req, res) => {
   if (!storageReady()) return res.json([]);
   const rows = await Commentary.find({ matchKey: MATCH_KEY }).sort({ seq: -1 }).limit(30).lean();
   res.json(rows.reverse().map(({ _id, text, seq, status }) => ({ id: _id.toString(), text, seq, status })));
+}));
+
+app.get('/api/matches/:id/innings-summary', asyncRoute(async (req, res) => {
+  if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
+  if (!storageReady()) return res.json({ summaries: [] });
+  const summaries = await InningsSummary.find({ matchKey: MATCH_KEY }).sort({ matchCycle: -1, innings: -1 }).limit(10).lean();
+  res.json({ summaries: summaries.map(({ _id, matchCycle, innings, battingTeam, bowlingTeam, runs, wickets, legalBalls, highlights, source, createdAt }) => ({
+    id: _id.toString(), matchCycle, innings, battingTeam, bowlingTeam, runs, wickets, legalBalls, highlights, source, createdAt,
+  })) });
 }));
 
 app.post('/api/matches/:id/simulate', authenticate, requireAdmin, asyncRoute(async (req, res) => {
@@ -567,13 +693,12 @@ app.post('/api/matches/:id/chat', authenticate, asyncRoute(async (req, res) => {
   if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Message is required' });
   if (text.trim().length > 240) return res.status(400).json({ error: 'Message must be 240 characters or fewer' });
   if (!storageReady()) return res.status(503).json({ error: 'Database is required to send chat messages' });
-  if (process.env.GROQ_API_KEY && process.env.GROQ_ENABLED !== 'false') {
-    try {
-      if (!(await moderate(text.trim()))) return res.status(400).json({ error: 'Message was blocked by chat moderation' });
-    } catch (error) {
-      return res.status(503).json({ error: `Chat moderation is unavailable: ${error.message}` });
-    }
+  const rate = canSendChat(req.user.id);
+  if (!rate.allowed) {
+    res.set('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+    return res.status(429).json({ error: 'Chat rate limit exceeded; try again shortly', retryAfterMs: rate.retryAfterMs });
   }
+  if (!(await moderateWithFallback(text.trim()))) return res.status(422).json({ error: 'Message was blocked by chat moderation' });
   const message = await ChatMessage.create({
     matchKey: MATCH_KEY,
     userId: req.user.id,
@@ -589,47 +714,81 @@ app.post('/api/matches/:id/ask', asyncRoute(async (req, res) => {
   if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
   const { question } = req.body || {};
   if (typeof question !== 'string' || !question.trim()) return res.status(400).json({ error: 'Question is required' });
+  const normalizedQuestion = question.trim();
+  if (/^(hi|hello|hey)\b/i.test(normalizedQuestion)) {
+    return res.json({ answer: 'Hello! I’m following the live match. Ask me about the score, innings, or players.', grounded: true });
+  }
+
   const snapshot = match();
-  const fallback = `The current score is ${state.runs}/${state.wickets} after ${snapshot.overs} overs. Krikbuzz match assistant is following the LIVE DEMO.`;
-  if (/^(hi|hello|hey)\b/i.test(question.trim())) {
-    return res.json({ answer: 'Hello! Krikbuzz match assistant is following the LIVE DEMO. Ask me about the score or players.' });
+  let lastOver = null;
+  if (/\b(last over|previous over|last completed over)\b/i.test(normalizedQuestion)) {
+    const overNumber = Math.floor(Number(snapshot.legalBalls || 0) / 6);
+    if (overNumber > 0) {
+      let rows = [];
+      if (storageReady()) {
+        rows = await Delivery.find({ matchKey: MATCH_KEY, matchCycle: snapshot.matchCycle, innings: state.innings, over: overNumber })
+          .sort({ seq: 1 }).select('totalRuns runs wicket').lean();
+      } else {
+        rows = (snapshot.recentBalls || []).filter((ball) => ball.over === overNumber);
+      }
+      if (rows.length) lastOver = {
+        over: overNumber,
+        runs: rows.reduce((sum, ball) => sum + Number(ball.totalRuns ?? ball.runs ?? 0), 0),
+        wickets: rows.filter((ball) => ball.wicket).length,
+        deliveries: rows.length,
+      };
+    }
   }
-  if (/score|run rate|wicket|over|batter|bowler/i.test(question)) return res.json({ answer: fallback });
-  if (!process.env.GROQ_API_KEY || process.env.GROQ_ENABLED === 'false') return res.json({ answer: fallback });
-  const evidence = JSON.stringify(snapshot);
-  try {
-    const answer = await askAI(`Answer this cricket question briefly using only the LIVE DEMO facts provided. Do not invent numbers or events.\nFacts: ${evidence}\nQuestion: ${question.trim()}`);
-    res.json({ answer: hasUnsupportedNumbers(answer, evidence) ? fallback : answer });
-  } catch (error) {
-    console.warn(`AI match assistant fallback: ${error.message}`);
-    res.json({ answer: fallback });
+
+  const candidates = groundedFactCandidates(normalizedQuestion, snapshot, { lastOver });
+  if (!candidates.length) return res.json({ answer: MATCH_DATA_REFUSAL, grounded: true, refused: true });
+
+  let selected = candidates;
+  if (process.env.GROQ_API_KEY && process.env.GROQ_ENABLED !== 'false') {
+    try {
+      const selectedIds = await selectGroundedFactIds(normalizedQuestion, candidates);
+      const chosen = selectedIds.map((id) => candidates.find((fact) => fact.id === id));
+      if (chosen.length) selected = chosen;
+    } catch (error) {
+      console.warn(`AI fact selection fallback: ${error.message}`);
+    }
   }
+
+  res.json({ answer: selected.map(({ text }) => text).join(' '), grounded: true, source: 'match-data' });
 }));
 
 app.post('/api/matches/:id/predictions', authenticate, asyncRoute(async (req, res) => {
   if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
   const { innings, over, bucket } = req.body || {};
-  const currentOver = Math.floor(state.legalBalls / 6) + 1;
-  if (!Number.isInteger(innings) || innings !== state.inningsInMatch) return res.status(400).json({ error: 'Predictions are only open for the current innings' });
-  if (!Number.isInteger(over) || over !== currentOver || over < 1 || over > 50) return res.status(400).json({ error: 'Predictions are only open for the current over' });
+  if (!Number.isInteger(innings)) return res.status(400).json({ error: 'A valid innings is required' });
+  if (!Number.isInteger(over) || over < 1 || over > 50) return res.status(400).json({ error: 'A valid over is required' });
   if (!bucketSet.has(bucket)) return res.status(400).json({ error: 'Invalid prediction bucket' });
-  if (state.inningsStatus !== 'live') return res.status(409).json({ error: 'Predictions are closed' });
-  if (!storageReady()) return res.status(503).json({ error: 'Database is required for predictions' });
-  try {
-    const prediction = await Prediction.create({
-      matchKey: MATCH_KEY,
-      matchCycle: state.matchCycle,
-      userId: req.user.id,
-      userName: req.user.name,
-      innings: state.innings,
-      over,
-      bucket,
-    });
-    res.status(201).json(prediction);
-  } catch (error) {
-    if (error.code === 11000) return res.status(409).json({ error: 'You already predicted this over' });
-    throw error;
-  }
+
+  const result = await inDeliveryQueue(async () => {
+    const currentOver = Math.floor(state.legalBalls / 6) + 1;
+    if (innings !== state.inningsInMatch) return { status: 409, error: 'Predictions are only open for the current innings' };
+    if (over !== currentOver) return { status: 409, error: 'Predictions are only open for the next over' };
+    if (state.inningsStatus !== 'live') return { status: 409, error: 'Predictions are closed' };
+    if (!isPredictionWindowOpen(state, innings, over)) return { status: 409, error: 'This over has started; predictions are locked' };
+    if (!storageReady()) return { status: 503, error: 'Database is required for predictions' };
+    try {
+      const prediction = await Prediction.create({
+        matchKey: MATCH_KEY,
+        matchCycle: state.matchCycle,
+        userId: req.user.id,
+        userName: req.user.name,
+        innings: state.innings,
+        over,
+        bucket,
+      });
+      return { status: 201, body: prediction };
+    } catch (error) {
+      if (error.code === 11000) return { status: 409, error: 'You already predicted this over' };
+      throw error;
+    }
+  });
+  if (result.error) return res.status(result.status).json({ error: result.error });
+  res.status(result.status).json(result.body);
 }));
 
 app.get('/api/matches/:id/predictions', authenticate, asyncRoute(async (req, res) => {
@@ -706,7 +865,7 @@ async function tick() {
   try {
     await deliver(simulateDelivery(state));
   } catch (error) {
-    console.error(`Demo simulator tick failed: ${error.message}`);
+    console.error(`Match simulator tick failed: ${error.message}`);
   } finally {
     isTicking = false;
     ticker = setTimeout(tick, Math.max(0, TICK_MS - (Date.now() - startedAt)));
@@ -717,9 +876,18 @@ async function start() {
   if (process.env.NODE_ENV !== 'test') {
     assertJwtSecret(process.env.JWT_SECRET);
     if (!(await connectDatabase(process.env.MONGODB_URL))) {
-      throw new Error('MONGODB_URL is required to run the persistent demo simulator');
+      throw new Error('MONGODB_URL is required to run the persistent match simulator');
     }
     await restoreState();
+  }
+  if (process.env.REDIS_URL) {
+    const publisher = createClient({ url: process.env.REDIS_URL });
+    const subscriber = publisher.duplicate();
+    publisher.on('error', (error) => console.error(`Redis publisher error: ${error.message}`));
+    subscriber.on('error', (error) => console.error(`Redis subscriber error: ${error.message}`));
+    await Promise.all([publisher.connect(), subscriber.connect()]);
+    io.adapter(createAdapter(publisher, subscriber));
+    console.log('Socket.IO Redis adapter connected');
   }
   httpServer.listen(PORT, () => {
     console.log(`Krikbuzz API listening on ${PORT}`);

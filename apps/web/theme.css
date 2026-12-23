@@ -9,6 +9,28 @@
   --font-ui: 'DM Sans', system-ui, sans-serif;
 }
 
+/* Keep keyboard focus visible across every interactive control, including
+   dynamically rendered community and schedule controls. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid #83b3ff;
+  outline-offset: 3px;
+}
+
+.voice-ask-button {
+  flex: 0 0 42px;
+  width: 42px;
+  border: 0;
+  border-left: 1px solid #2b405c;
+  background: #142740;
+  color: #c7dcfa;
+  cursor: pointer;
+}
+.voice-ask-button:hover { background: #1a3558; }
+.voice-status { min-height: 14px; margin: 7px 0 0; color: #9bb8dc; font-size: 11px; line-height: 1.4; }
+.voice-status:empty { display: none; }
+.match-alerts-toggle,.install-app-button { min-height: 43px; }
+.install-app-button[hidden] { display: none; }
+
 body {
   background:
     radial-gradient(ellipse at 12% 0%, #e2edff 0, transparent 27rem),
@@ -3602,5 +3624,124 @@ footer {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: .01ms !important;
+  }
+}
+
+#view-home .home-live,
+#view-home .home-kicker,
+#view-home .home-score-top,
+#view-home .home-score-top small,
+#view-home .home-score-bottom,
+#view-home .home-team-line > span.home-bowling-label,
+#view-home .home-versus,
+#view-home .home-balls-title,
+#view-home .home-preview .text-link,
+#view-home .home-scoring {
+  font-size: 10px;
+}
+
+#view-home .home-score-meta,
+#view-home .home-empty,
+#view-home .home-ask-suggestions button,
+#view-home .home-chat-line p {
+  font-size: 11px;
+}
+
+#view-home .home-prediction-options button {
+  font-size: 12px;
+}
+
+#view-community .ai-head b {
+  font-size: 15px;
+}
+
+#view-community .ai-head small,
+#view-community .ask-suggestions > span {
+  font-size: 10px;
+}
+
+#view-community .assistant > p,
+#view-community .answer {
+  font-size: 13px;
+}
+
+#view-community .ask-row input {
+  font-size: 13px;
+}
+
+#view-community .ask-suggestions button {
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+#view-community .msg b { font-size: 13px; }
+#view-community .msg b small { font-size: 10px; }
+#view-community .msg p { font-size: 14px; }
+#view-community .chat-avatar { width: 34px; height: 34px; font-size: 12px; }
+#view-community .activity-item b { font-size: 12px; }
+#view-community .activity-item small,
+#view-community .activity-item time { font-size: 10px; }
+#view-community .activity-item > span { width: 32px; height: 32px; font-size: 12px; }
+
+.schedule-page { display:grid;gap:16px; }
+.schedule-toolbar { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px;border:1px solid #263a54;border-radius:13px;background:#101d30; }
+.schedule-window-note { display:grid;gap:3px;color:#9ab0cb;font-size:11px; }.schedule-window-note strong { color:#e6efff;font-size:13px; }
+.schedule-search { min-height:40px;border:1px solid #2b405d;border-radius:8px;background:#0c192a;color:#e4eeff;font:600 12px 'DM Sans',sans-serif; }
+.schedule-search { display:flex;align-items:center;gap:8px;min-width:min(340px,45%);padding:0 12px;color:#82a7dd; }
+.schedule-search input { width:100%;border:0;outline:0;background:transparent;color:#eef5ff;font:500 12px 'DM Sans',sans-serif; }
+.schedule-filters { display:flex;flex-wrap:wrap;gap:8px; }
+.schedule-filters button { padding:9px 13px;border:1px solid #2b405d;border-radius:999px;background:#101d30;color:#9eb4d1;font:700 11px 'DM Sans',sans-serif;cursor:pointer; }
+.schedule-filters button.active,.schedule-filters button:hover { border-color:#3386f3;background:#173253;color:#f2f7ff; }
+.schedule-source-note { min-height:0;color:#9cb0ca;font-size:12px;line-height:1.5; }
+.schedule-source-note:empty { display:none; }.schedule-source-note span { display:block;padding:12px 14px;border:1px solid #344663;border-radius:9px;background:#101d30; }
+.schedule-days { display:grid;gap:15px; }.schedule-day,.schedule-series { display:grid;gap:12px; }
+.schedule-day-heading { display:flex;align-items:end;justify-content:space-between;padding:18px 20px;border:1px solid #28405e;border-radius:13px;background:linear-gradient(115deg,#12253c,#101b2d); }
+.schedule-day-heading h2 { margin:4px 0 0;color:#f2f6ff;font:700 22px 'Space Grotesk',sans-serif;letter-spacing:-.5px; }.schedule-day-heading>span { color:#95abc7;font-size:12px; }
+.schedule-day-kicker { color:#64a5ff;font-size:9px;font-weight:900;letter-spacing:1.2px;text-transform:uppercase; }
+.schedule-series { padding:15px;border:1px solid #223650;border-radius:13px;background:#0f1c2f; }
+.schedule-series>h3 { margin:0;color:#a8c5e9;font-size:13px;letter-spacing:.15px; }
+.schedule-match-card { display:grid;grid-template-columns:minmax(130px,.7fr) minmax(240px,1.4fr) minmax(150px,.8fr) minmax(125px,.7fr) auto;align-items:center;gap:14px;padding:14px;border:1px solid #283d58;border-radius:11px;background:#0c1929;transition:border-color .18s,transform .18s,background .18s; }
+.schedule-match-card:hover { transform:translateY(-2px);border-color:#3d75bb;background:#102038; }
+.schedule-match-meta { display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:#94a9c5;font-size:10px;font-weight:800;letter-spacing:.5px; }
+.schedule-sample-tag { padding:4px 6px;border:1px solid #5e4b24;border-radius:999px;background:#322819;color:#f5cc7d;font-size:8px;font-weight:900;letter-spacing:.65px; }
+.schedule-status { display:inline-flex;align-items:center;gap:6px;width:max-content;padding:5px 9px;border:1px solid #3a4c65;border-radius:999px;background:#17263a;color:#d7e2f2;font-size:9px;font-weight:900;letter-spacing:.5px; }
+.schedule-status.live { border-color:#12684e;background:#10392f;color:#72e2ba; }.schedule-status.live:before { content:'';width:6px;height:6px;border-radius:50%;background:#21ce92;box-shadow:0 0 0 3px #21ce9224; }.schedule-status.completed { border-color:#42516a;background:#202b3a;color:#bac6d4; }.schedule-status.upcoming { border-color:#314a70;background:#142641;color:#9ec3ff; }
+.schedule-teams { display:grid;gap:8px; }.schedule-team { display:flex;align-items:center;gap:10px;color:#f1f5fc;font-size:15px; }.schedule-team-flag { display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;overflow:hidden;border:1px solid #304762;border-radius:50%;background:#14263d;font-size:21px;object-fit:cover; }.schedule-team-flag img { width:100%;height:100%;object-fit:cover; }
+.schedule-match-info { display:grid;gap:7px;color:#b5c6dd;font-size:12px; }.schedule-match-info span:last-child { color:#8097b4;font-size:11px;line-height:1.35; }
+.schedule-countdown { min-height:14px;color:#7fb1ff;font-size:10px;font-variant-numeric:tabular-nums; }
+.schedule-open,.schedule-back { min-height:38px;padding:0 12px;border:1px solid #2d4770;border-radius:8px;background:#132943;color:#d9e9ff;font:700 11px 'DM Sans',sans-serif;cursor:pointer;transition:background .18s,border-color .18s; }
+.schedule-empty { display:grid;justify-items:center;gap:8px;padding:48px 18px;border:1px dashed #2a3d57;border-radius:13px;background:#0f1b2c;text-align:center; }.schedule-empty>span { font-size:28px; }.schedule-empty h2 { margin:4px 0 0;color:#eaf1fc;font:700 17px 'Space Grotesk',sans-serif; }.schedule-empty p { max-width:480px;margin:0;color:#94a8c2;font-size:12px;line-height:1.55; }
+.schedule-detail-page { display:grid;gap:16px; }.schedule-detail-card { display:grid;justify-items:start;gap:15px;padding:24px;border:1px solid #29415e;border-radius:14px;background:linear-gradient(145deg,#13243a,#0e1a2b); }.schedule-detail-card h2 { margin:0;color:#f1f6ff;font:700 clamp(23px,3vw,34px) 'Space Grotesk',sans-serif; }.schedule-detail-teams { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;width:100%; }.schedule-detail-teams>div { display:flex;align-items:center;gap:12px;padding:16px;border:1px solid #2a405c;border-radius:10px;background:#0c1929;color:#edf4ff;font-size:17px; }.schedule-detail-facts { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%;margin:0; }.schedule-detail-facts>div { padding:13px;border:1px solid #293e58;border-radius:9px;background:#0c1929; }.schedule-detail-facts dt { color:#8299b6;font-size:9px;font-weight:900;letter-spacing:.7px;text-transform:uppercase; }.schedule-detail-facts dd { margin:5px 0 0;color:#e4ecf8;font-size:13px; }.schedule-detail-countdown { margin:0;color:#83b2ff;font-size:12px; }.schedule-detail-card>h3 { margin:3px 0 0;color:#dfeafa;font-size:14px; }.schedule-score-list { display:grid;gap:6px;color:#b7cbe5;font-size:12px; }
+.innings-summary[hidden] { display:none; }.innings-summary { display:grid;gap:13px;margin:0 0 16px;padding:18px 20px;border-color:#2b4565;background:linear-gradient(120deg,#12243a,#102033 72%,#113238); }.innings-summary ol { display:grid;gap:9px;margin:0;padding:0;list-style:none;counter-reset:innings-highlight; }.innings-summary li { position:relative;padding:11px 13px 11px 42px;border:1px solid #263e5a;border-radius:9px;background:#0c1929;color:#c5d7ef;font-size:13px;line-height:1.5;counter-increment:innings-highlight; }.innings-summary li:before { content:counter(innings-highlight,decimal-leading-zero);position:absolute;left:12px;top:10px;color:#66a3ff;font-size:10px;font-weight:900;letter-spacing:.5px; }
+@media(max-width:980px){.schedule-match-card{grid-template-columns:minmax(120px,.6fr) minmax(200px,1.2fr) minmax(140px,.8fr) auto}.schedule-countdown{grid-column:2/4}.schedule-open{grid-column:4;grid-row:1/3}}
+@media(max-width:700px){.schedule-toolbar{align-items:stretch;flex-direction:column}.schedule-search{min-width:0}.schedule-match-card{grid-template-columns:1fr auto;gap:12px}.schedule-match-meta{grid-column:1/-1;display:flex;align-items:center;justify-content:flex-start}.schedule-teams{grid-column:1/-1}.schedule-match-info{grid-column:1}.schedule-countdown{grid-column:1}.schedule-open{grid-column:2;grid-row:3/5}.schedule-day-heading{align-items:start;gap:8px;flex-direction:column}.schedule-detail-teams,.schedule-detail-facts{grid-template-columns:1fr}}
+
+.schedule-team-flag.schedule-country-flag {
+  flex: 0 0 46px;
+  width: 46px;
+  height: 30px;
+  border: 1px solid #a9bfd633;
+  border-radius: 4px;
+  background: #14263d;
+  box-shadow: 0 2px 7px #030c1955;
+  object-fit: fill;
+}
+
+.schedule-team-flag.schedule-team-logo {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 3px;
+  border: 1px solid #ffffff50;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 2px 7px #030c1955;
+  object-fit: contain;
+}
+
+@media(max-width:700px) {
+  .schedule-team-flag.schedule-country-flag,
+  .schedule-team-flag.schedule-team-logo {
+    flex-basis: 42px;
   }
 }

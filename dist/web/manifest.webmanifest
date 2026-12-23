@@ -1,0 +1,13 @@
+{
+  "name": "Krikbuzz Live Cricket",
+  "short_name": "Krikbuzz",
+  "description": "Live cricket scores, predictions and fan community.",
+  "start_url": "/#home",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#07111f",
+  "theme_color": "#0a1627",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

@@ -5,7 +5,7 @@ import {signAccessToken} from './auth.js';
 process.env.NODE_ENV='test';
 process.env.JWT_SECRET='route-test-signing-secret-that-is-at-least-thirty-two-bytes';
 process.env.GROQ_ENABLED='false';
-const {http}=await import('./server.js');
+const {http,createChatRateLimiter,isPredictionWindowOpen}=await import('./server.js');
 await new Promise((resolve,reject)=>{http.once('error',reject);http.listen(0,'127.0.0.1',resolve)});
 const origin=`http://127.0.0.1:${http.address().port}`;
 after(()=>new Promise((resolve,reject)=>http.close(error=>error?reject(error):resolve())));
@@ -21,6 +21,35 @@ test('protected routes reject absent and invalid bearer tokens',async()=>{
  assert.equal(absent.status,401);
  const invalid=await post('/api/matches/demo/chat',{text:'Hello'},'not-a-jwt');
  assert.equal(invalid.status,401);
+});
+
+test('health returns the exact public contract and readiness reports Mongo separately',async()=>{
+ const health=await fetch(`${origin}/api/health`);
+ assert.equal(health.status,200);
+ assert.deepEqual(await health.json(),{status:'ok'});
+ const ready=await fetch(`${origin}/api/ready`);
+ assert.equal(ready.status,503);
+ assert.deepEqual(await ready.json(),{status:'not_ready',database:'disconnected'});
+});
+
+test('prediction window closes as soon as any delivery starts an over',()=>{
+ const base={inningsStatus:'live',inningsInMatch:1,legalBalls:0,deliveriesInOver:0};
+ assert.equal(isPredictionWindowOpen(base,1,1),true);
+ assert.equal(isPredictionWindowOpen({...base,legalBalls:1,deliveriesInOver:1},1,1),false);
+ assert.equal(isPredictionWindowOpen({...base,legalBalls:0,deliveriesInOver:1},1,1),false);
+ assert.equal(isPredictionWindowOpen({...base,legalBalls:6,deliveriesInOver:0},1,2),true);
+ assert.equal(isPredictionWindowOpen({...base,legalBalls:6,deliveriesInOver:0},1,1),false);
+ assert.equal(isPredictionWindowOpen({...base,inningsStatus:'completed'},1,1),false);
+});
+
+test('chat rate limit permits five messages per user per ten seconds',()=>{
+ const limit=createChatRateLimiter(),start=1_000_000;
+ for(let index=0;index<5;index+=1)assert.equal(limit('fan-a',start+index).allowed,true);
+ const blocked=limit('fan-a',start+5);
+ assert.equal(blocked.allowed,false);
+ assert.ok(blocked.retryAfterMs>0&&blocked.retryAfterMs<=10_000);
+ assert.equal(limit('fan-b',start+5).allowed,true);
+ assert.equal(limit('fan-a',start+10_001).allowed,true);
 });
 
 test('fan tokens cannot invoke admin-only match simulation',async()=>{
@@ -45,11 +74,19 @@ test('signup validates fields before requiring database availability',async()=>{
 test('match assistant responds to greetings without requiring stats or provider access',async()=>{
  const response=await post('/api/matches/demo/ask',{question:'hi'});
  assert.equal(response.status,200);
- assert.match((await response.json()).answer,/Krikbuzz match assistant/);
+ assert.match((await response.json()).answer,/following the live match/);
 });
 
 test('current score question returns live scoreboard state without model inference',async()=>{
  const response=await post('/api/matches/demo/ask',{question:'what is the current score'});
  assert.equal(response.status,200);
  assert.match((await response.json()).answer,/current score is \d+\/\d+ after \d+\.\d+ overs/);
+});
+
+test('match assistant refuses predictions and questions absent from recorded data',async()=>{
+ const response=await post('/api/matches/demo/ask',{question:'Who will win this match?'});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.refused,true);
+ assert.match(body.answer,/only answer from recorded match data/i);
 });
