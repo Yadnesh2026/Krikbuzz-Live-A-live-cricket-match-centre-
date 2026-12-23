@@ -8,9 +8,6 @@ test('disabled Groq uses no provider request',async()=>{
  process.env.GROQ_ENABLED='false';
  process.env.GROQ_API_KEY='test-key';
  globalThis.fetch=async()=>{requested=true;throw new Error('fetch should not be called')};
-
-
- 
  try{
   await assert.rejects(askAI('test'),/Groq is disabled/);
   assert.equal(requested,false);
