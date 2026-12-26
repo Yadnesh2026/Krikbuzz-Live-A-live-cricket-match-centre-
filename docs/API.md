@@ -2,24 +2,34 @@
 
 Browser API calls default to `http://127.0.0.1:4000` on local development. Open the web app at `http://localhost:3001` as usual.
 
+The required project contract keeps these route paths, methods, query names and payload field names unchanged: `GET /api/health`, `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/matches/:id/balls?since=<seq>`, `/ws?matchId=<id>&since=<seq>`, `POST /api/matches/:id/predictions`, `GET /api/matches/:id/leaderboard`, `POST /api/matches/:id/chat`, `POST /api/matches/:id/ask`, and `POST /api/matches/:id/simulate`.
+
 | Method | Path | Body / response |
 |---|---|---|
+| GET | `/api/fixtures` | `{fixtures,source,sourceConfigured,sample,updatedAt,stale,error}`; fixtures are labeled sample data |
+| GET | `/api/fixtures/:id` | A sample fixture or HTTP 404 |
 | GET | `/api/health` | `{status:"ok"}` |
 | GET | `/api/ready` | `{status:"ready",database:"connected"}` when MongoDB is ready; otherwise HTTP 503 |
 | POST | `/api/auth/signup` | `{email,password,name}` → `{token,user}` |
+| POST | `/api/auth/register` | Compatibility alias for signup with the same body and response |
 | POST | `/api/auth/login` | `{email,password}` → `{token,user}` |
+| GET | `/api/auth/me` | bearer auth → `{user}` |
 | GET | `/api/matches` | match array |
 | GET | `/api/matches/:id` | live match snapshot with batting and bowling scorecard figures, extras, and yet-to-bat players |
-| GET | `/api/matches/:id/balls?since=seq` | `{balls:[...]}` in sequence order |
+| GET | `/api/matches/:id/balls?since=<seq>` | `{balls:[...]}` in sequence order, after the supplied sequence |
+| GET | `/api/commentary` | Recent persisted commentary |
+| GET | `/api/matches/:id/chat` | Recent persisted chat messages |
+| POST | `/api/matches/:id/chat` | bearer auth, `{text}` |
+| POST | `/api/matches/:id/ask` | `{question}` → `{answer}` |
+| GET | `/api/matches/:id/predictions` | bearer auth → current match-cycle predictions |
+| POST | `/api/matches/:id/predictions` | bearer auth, `{innings,over,bucket}` |
+| GET | `/api/matches/:id/poll` | bearer auth → current over poll and results |
+| POST | `/api/matches/:id/poll/vote` | bearer auth, `{option}` |
+| GET | `/api/matches/:id/leaderboard` | leaderboard array |
 | GET | `/api/matches/:id/tactical-context` | live backend context for Tactical Room |
 | POST | `/api/matches/:id/tactical-scenario` | `{runsAdded,wicketsLost}` → hypothetical next-over result; no match writes |
 | POST | `/api/matches/:id/tactical-analysis` | `{question,history?}` → Groq tactical analysis; HTTP 429 when rate-limited or its quota is exhausted |
 | GET | `/api/matches/:id/innings-summary` | `{summaries:[...]}` with the latest persisted three-highlight innings summaries |
-| WS | `/ws?matchId=id&since=seq` | Socket.IO `message` events containing `type:"ball"` and increasing `seq` |
-| POST | `/api/matches/:id/predictions` | bearer auth, `{innings,over,bucket}` |
-| GET | `/api/matches/:id/leaderboard` | leaderboard array |
-| POST | `/api/matches/:id/chat` | bearer auth, `{text}` |
-| POST | `/api/matches/:id/ask` | `{question}` → `{answer}` |
 | POST | `/api/matches/:id/simulate` | admin bearer auth |
 | GET | `/api/matches/:id/player-of-match` | public vote totals and roster; optional bearer auth adds `myVote` |
 | POST | `/api/matches/:id/player-of-match/vote` | bearer auth, `{playerId}`; one changeable vote per fan and match cycle |
@@ -30,6 +40,9 @@ Browser API calls default to `http://127.0.0.1:4000` on local development. Open 
 | GET | `/api/push/preferences?endpoint=...` | bearer auth → `{subscribed,eventTypes}` |
 | POST | `/api/push/preferences` | bearer auth, `{endpoint,eventTypes}` → `{ok:true,eventTypes}` |
 | POST | `/api/push/unsubscribe` | bearer auth, `{endpoint}` → `{ok:true}` |
+| POST | `/api/test/emit` | Test-only; exists only when `NODE_ENV=test` |
+
+WebSocket path: `/ws?matchId=<id>&since=<seq>`. Each delivery is a JSON `message` with `type: "ball"` and increasing `seq`. Reconnecting clients provide their last `seq`; persisted missed deliveries are replayed in order before live events.
 
 ## Authentication
 

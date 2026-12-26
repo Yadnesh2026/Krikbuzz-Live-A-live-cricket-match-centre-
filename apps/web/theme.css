@@ -1584,7 +1584,7 @@ footer {
   }
 
   .top .nav-alerts {
-    gap: 6px;
+    gap: 2px;
   }
 
   .top .brand {
@@ -4167,7 +4167,7 @@ footer {
   }
 
   .top .nav-alerts {
-    gap: 3px;
+    gap: 2px;
   }
 
   .match-alerts-toggle,
@@ -6330,7 +6330,7 @@ footer {
 @media(max-width:620px) {
   .top .nav-alerts {
     order: 2;
-    gap: 4px;
+    gap: 2px;
     margin-left: 0;
   }
 

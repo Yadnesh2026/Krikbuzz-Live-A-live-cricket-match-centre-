@@ -1,4 +1,45 @@
-# Architecture and current status
+# Krikbuzz Live architecture
+
+## System diagram
+
+```mermaid
+flowchart LR
+  Fan[Fan browser]
+  Web[Static web app<br/>Vercel]
+  API[Express API<br/>Render]
+  DB[(MongoDB)]
+  Redis[(Redis<br/>optional)]
+  Groq[Groq API<br/>optional]
+  Push[Web Push service<br/>optional]
+
+  Fan --> Web
+  Fan <-->|REST and Socket.IO /ws| API
+  API <-->|match state and persisted events| DB
+  API <-->|adapter, lease and state snapshots| Redis
+  API -->|grounded prompts| Groq
+  API -->|selected notifications| Push
+  Push --> Fan
+```
+
+The browser is a static HTML/CSS/JavaScript client. It talks to the API over HTTP for snapshots and actions, and through the Socket.IO `/ws` path for live delivery, replay and community updates. Optional services are only used when their server-side configuration is present.
+
+## Data model
+
+Collections are defined in `apps/api/models.js`. Records associate to a match using `matchKey`; most user activity stores `userId` as a string rather than a MongoDB-enforced foreign key.
+
+| Collection | Purpose and key constraints |
+|---|---|
+| `User` | Fan/admin account; unique normalized email, bcrypt password hash, server-enforced role. |
+| `Match` | Current persisted simulator snapshot and match state; unique `matchKey` (the built-in match is `demo`). |
+| `Delivery` | Immutable sequenced ball record and post-delivery snapshot; unique `(matchKey, seq)` enables ordered replay. |
+| `Prediction` | Authenticated per-over bucket prediction and settlement points; unique `(matchKey, userId, innings, over)`. |
+| `PollVote` | Per-over poll choice and settled result; one vote per user, match cycle, innings and over. |
+| `ChatMessage` | Moderated fan chat history. |
+| `Commentary` | Commentary associated with a delivery sequence. |
+| `InningsSummary` | Three persisted highlights per match cycle and innings, marked as AI-generated or fallback. |
+| `PlayerOfMatchVote` | One changeable player vote per user and match cycle. |
+| `MatchWinnerVote` | One changeable team prediction per user and match cycle. |
+| `PushSubscription` | Browser endpoint, encrypted push keys and selected event types for an authenticated user. |
 
 The browser UI is static HTML/CSS/JS. Express serves the JSON API and Socket.IO broadcasts match updates through the `/ws` transport. The backend is the sole match authority: `apps/api/cricket.js` owns the India/Australia lineups, batter and bowler statistics, delivery validation, score calculation, strike rotation, wickets, bowling restrictions, over changes, innings transitions, and the deterministic shape of each simulated delivery.
 
@@ -14,6 +55,16 @@ Signed-in fans can opt into push alerts for wickets, boundaries, and first-innin
 
 Authentication uses bcrypt password hashes and signed JWT bearer tokens. Roles are checked server-side; public signup creates fan accounts only. Admin account provisioning is deliberately not exposed through signup. Chat rate limits use Upstash REST when its URL and token are configured, and otherwise fall back to per-process memory; Upstash REST credentials do not replace the TLS `REDIS_URL` required by the Socket.IO adapter and simulator lease.
 
+## Trade-offs
+
+- The simulator and sample fixtures make the experience self-contained and deterministic, but they are not a licensed real-world live-score or fixture feed.
+- Persisting each delivery before broadcasting makes replay reliable across reconnects and restarts, at the cost of requiring MongoDB for durable state and some fan features.
+- Deterministic cricket scoring, pressure, matchup and what-if calculations are preferred for correctness; optional Groq features add natural-language interaction but are validated and never own the score state.
+- Redis coordination is optional to keep single-instance setup simple. Multiple API instances must share Redis and MongoDB; horizontal scaling without Redis is unsupported.
+- Upstash REST credentials share chat rate limits only; they do not replace the Redis connection used for simulator leadership and Socket.IO fan-out.
+
 ## Verification and known gaps
 
-`npm test` covers cricket scoring, extras, boundaries, strike rotation, wickets, dismissal credit, bowling changes, innings limits, chase-probability boundaries, API authentication, simulator lease ownership, push preference validation, and websocket replay/broadcast. `npm run build:web` verifies the static frontend bundle. Prediction, Player of the Match voting, and push preference persistence require MongoDB; Redis-backed multi-instance delivery still needs verification with a configured Redis service. Automated settlement and external push delivery tests are not included. Groq connectivity and production deployment are not verified.
+`npm test` covers cricket scoring, extras, boundaries, strike rotation, wickets, dismissal credit, bowling changes, innings limits, chase-probability boundaries, API authentication, simulator lease ownership, push preference validation, and websocket replay/broadcast. `npm run build:web` verifies the static frontend bundle. Prediction, Player of the Match voting, and push preference persistence require MongoDB; Redis-backed multi-instance delivery still needs verification with a configured Redis service. Automated settlement and external push delivery tests are not included.
+
+An anonymous HTTP request to the deployed frontend and its JavaScript/CSS assets returned HTTP 200; `/api/health` and `/api/ready` also returned HTTP 200, with MongoDB connected at the time checked. The local suite includes a 50-socket delivery/reconnect test, but production 50-client latency has not been measured. Groq provider connectivity and quota availability, external push delivery, and Redis multi-instance behavior remain environment-dependent and are not proven by the local test suite.
