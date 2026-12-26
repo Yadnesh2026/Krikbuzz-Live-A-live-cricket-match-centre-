@@ -40,6 +40,24 @@ test('Groq API key is sent in a header and provider errors remain actionable',as
  }
 });
 
+test('Groq requests can use a service-specific API key without replacing the shared key',async()=>{
+ const previousEnabled=process.env.GROQ_ENABLED,previousKey=process.env.GROQ_API_KEY,originalFetch=globalThis.fetch;
+ process.env.GROQ_ENABLED='true';
+ process.env.GROQ_API_KEY='shared-test-key';
+ globalThis.fetch=async(_url,options)=>{
+  assert.equal(options.headers.authorization,'Bearer tactical-test-key');
+  return new Response(JSON.stringify({choices:[{message:{content:'Tactical response.'}}]}),{status:200,headers:{'content-type':'application/json'}});
+ };
+ try{
+  assert.equal(await askAI('test',{apiKey:'tactical-test-key'}),'Tactical response.');
+  assert.equal(process.env.GROQ_API_KEY,'shared-test-key');
+ }finally{
+  globalThis.fetch=originalFetch;
+  if(previousEnabled===undefined)delete process.env.GROQ_ENABLED;else process.env.GROQ_ENABLED=previousEnabled;
+  if(previousKey===undefined)delete process.env.GROQ_API_KEY;else process.env.GROQ_API_KEY=previousKey;
+ }
+});
+
 test('Groq rate-limit errors expose a safe retry delay',async()=>{
  const previousEnabled=process.env.GROQ_ENABLED,previousKey=process.env.GROQ_API_KEY,originalFetch=globalThis.fetch;
  process.env.GROQ_ENABLED='true';

@@ -9,11 +9,14 @@ import { Server } from 'socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { createClient } from 'redis';
 import bcrypt from 'bcryptjs';
-import { User, Match, Delivery, Commentary, Prediction, ChatMessage, PollVote, InningsSummary, PushSubscription, connectDatabase } from './models.js';
+import { User, Match, Delivery, Commentary, Prediction, ChatMessage, PollVote, PlayerOfMatchVote, MatchWinnerVote, InningsSummary, PushSubscription, connectDatabase } from './models.js';
 import { askAI, moderateWithFallback, selectGroundedFactIds } from './ai.js';
 import {
   createMatchState,
   inningsComplete,
+  isPlayerOfMatchVotingOpen,
+  MAX_OVERS,
+  MATCH_PLAYERS,
   nextMatchPhase,
   publicMatchState,
   scoreDelivery,
@@ -24,8 +27,17 @@ import { hasUnsupportedNumbers } from './grounding.js';
 import { fallbackInningsHighlights, parseInningsHighlights } from './innings-summary.js';
 import { groundedFactCandidates, MATCH_DATA_REFUSAL } from './match-qa.js';
 import { fixtureStatus, sampleFixtures } from './fixtures.js';
+import {
+  buildMatchIntelligence,
+  buildTacticalContext,
+  buildTacticalPrompt,
+  normalizeTacticalHistory,
+  parseTacticalAnalysis,
+  simulateWhatIf,
+} from './tactical-room.js';
 import { createSimulatorLease } from './redis-coordination.js';
 import { upstashChatRateLimiter } from './lib/redis.js';
+import { normalizePushEventTypes, notificationForDelivery } from './push-notifications.js';
 const app = express();
 const require = createRequire(import.meta.url);
 const webPush = require('web-push');
@@ -113,6 +125,7 @@ export function isPredictionWindowOpen(matchState, innings, over) {
 }
 
 const canSendChat = createChatRateLimiter();
+const canRequestTacticalAnalysis = createChatRateLimiter({ maxMessages: 5, windowMs: 60_000 });
 
 function inDeliveryQueue(operation) {
   const result = deliveryQueue.then(operation);
@@ -120,7 +133,7 @@ function inDeliveryQueue(operation) {
   return result;
 }
 
-export function createGroqCommentaryLimiter({ maxRequests = 8, windowMs = 60_000, minIntervalMs = 7_500 } = {}) {
+export function createGroqCommentaryLimiter({ maxRequests = 20, windowMs = 60_000, minIntervalMs = 3_000 } = {}) {
   let requests = [];
   return (now = Date.now()) => {
     requests = requests.filter((timestamp) => now >= timestamp && now - timestamp < windowMs);
@@ -216,15 +229,22 @@ function configureWebPush() {
   return true;
 }
 
-async function sendWicketPush(event) {
-  if (!pushConfigured || !storageReady() || !event.wicket) return;
+async function sendMatchPush(event) {
+  const notification = notificationForDelivery(event);
+  if (!pushConfigured || !storageReady() || !notification) return;
   const payload = JSON.stringify({
-    title: 'Wicket!',
-    body: `${event.state?.battingTeam || 'Live match'} · ${event.score}/${event.wickets} after ${event.state?.overs || '—'} overs`,
-    tag: `krikbuzz-wicket-${event.seq}`,
+    title: notification.title,
+    body: notification.body,
+    tag: `krikbuzz-${notification.type}-${event.matchCycle}-${event.seq}`,
     url: '/#matches',
   });
-  const cursor = PushSubscription.find({ matchKey: MATCH_KEY }).lean().cursor();
+  const filter = { matchKey: MATCH_KEY };
+  if (notification.type === 'wicket') {
+    filter.$or = [{ eventTypes: 'wicket' }, { eventTypes: { $exists: false } }];
+  } else {
+    filter.eventTypes = notification.type;
+  }
+  const cursor = PushSubscription.find(filter).lean().cursor();
   let batch = [];
   const sendBatch = async (subscriptions) => Promise.all(subscriptions.map(async (subscription) => {
     try {
@@ -233,7 +253,7 @@ async function sendWicketPush(event) {
       if (error.statusCode === 404 || error.statusCode === 410) {
         await PushSubscription.deleteOne({ endpoint: subscription.endpoint });
       } else {
-        console.error(`Wicket push delivery failed: ${error.message}`);
+        console.error(`Match push delivery failed: ${error.message}`);
       }
     }
   }));
@@ -259,6 +279,32 @@ function match() {
     type: 'ONE DAY INTERNATIONAL',
     venue: 'Krikbuzz Live Ground',
     ...publicMatchState(state),
+  };
+}
+
+async function tacticalContext() {
+  const filter = { matchKey: MATCH_KEY, matchCycle: state.matchCycle, innings: state.innings };
+  const storedRecordsAvailable = storageReady();
+  let deliveries;
+  if (storedRecordsAvailable) {
+    deliveries = await Delivery.find(filter)
+      .sort({ seq: 1 })
+      .limit(MAX_OVERS * 12)
+      .select('seq over ball legalBalls extraType extras runs totalRuns wicket dismissedBatterId batterId batterName bowlerId bowlerName overComplete commentary')
+      .lean();
+  } else {
+    deliveries = balls.filter((ball) => ball.matchCycle === state.matchCycle && ball.innings === state.innings);
+  }
+  const latestWicket = [...deliveries].reverse().find((delivery) => delivery.wicket) || null;
+  const context = buildTacticalContext(
+    { ...match(), maxOvers: MAX_OVERS },
+    deliveries.slice(-18),
+    latestWicket,
+  );
+  return {
+    ...context,
+    ...buildMatchIntelligence(context.match, deliveries),
+    deliverySource: storedRecordsAvailable ? 'mongodb' : 'memory',
   };
 }
 
@@ -293,8 +339,7 @@ export function localCommentary(ball) {
   const runs = ball.totalRuns ?? ball.runs ?? 0;
   const runLabel = `${runs} run${runs === 1 ? '' : 's'}`;
   const stateAfter = ball.state || {};
-  const shot = ball.shotDescription || 'shot detail not recorded';
-  const fielding = ball.fieldingAction || 'fielding action not recorded';
+  const details = [ball.shotDescription, ball.fieldingAction].filter(Boolean).join(', ');
   const legalBalls = stateAfter.legalBalls ?? ball.legalBalls;
   const overs = stateAfter.overs || (Number.isInteger(legalBalls)
     ? `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`
@@ -341,13 +386,15 @@ export function localCommentary(ball) {
     : '';
   const inningsEnd = stateAfter.inningsStatus === 'completed' ? '; the innings is complete' : '';
   const overEnd = ball.overComplete ? "; that's the end of this over" : '';
-  return `Maya: Ball ${deliveryPosition}${ball.extraType ? `, extra delivery ${deliveryNumber}` : ''}: ${bowler} to ${batter}; ${shot}; ${fielding}.\nRavi: ${outcome}; the score is ${score} at ${overs} overs, ${context}${nextBatter}${inningsEnd}${overEnd}.`;
+  return `Ball ${deliveryPosition}${ball.extraType ? `, extra delivery ${deliveryNumber}` : ''}: ${bowler} to ${batter}${details ? `; ${details}` : ''}; ${outcome}; the score is ${score} at ${overs} overs, ${context}${nextBatter}${inningsEnd}${overEnd}.`;
 }
 
 export function validateAiCommentary(text, event, evidence) {
-  const normalizedText = text.replace(/(\d)\.(\d)/g, '$1,$2');
+  const singleLine = String(text || '').trim();
+  if (!singleLine || /[\r\n]/.test(singleLine)) throw new Error('Commentary must be a single line');
+  const normalizedText = singleLine.replace(/(\d)\.(\d)/g, '$1,$2');
   const sentences = (normalizedText.match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) || []).filter((sentence) => sentence.trim());
-  if (sentences.length < 2 || sentences.length > 4) throw new Error('Commentary must contain two to four sentences');
+  if (sentences.length !== 1) throw new Error('Commentary must contain exactly one sentence');
   const score = `${event.state?.runs ?? event.score ?? 0}/${event.state?.wickets ?? event.wickets ?? 0}`;
   const overs = event.state?.overs;
   const deliveryLabel = deliveryPositionLabel(event);
@@ -437,7 +484,7 @@ async function requestAiCommentary(event) {
       shotDescription: event.shotDescription,
       fieldingAction: event.fieldingAction,
     });
-    const text = removeDemoWording(await askAI(`Write 2 concise, broadcast-style sentences for this one cricket delivery. Use deliveryLabel exactly in over.ball notation; mention deliveryInOver for an extra delivery. Distinguish overs as the completed-overs score in the overs field. Include bowler, batter, supplied shotDescription and fieldingAction exactly, result, totalRuns, score in runs/wickets, and available chase numbers. Do not mention demos or simulations. Do not invent facts. Use only this JSON: ${evidence}`, { maxCompletionTokens: 80 }));
+    const text = removeDemoWording(await askAI(`Write exactly one concise broadcast-style sentence on one line for this cricket delivery. Use deliveryLabel exactly in over.ball notation; mention deliveryInOver for an extra delivery. Distinguish overs as the completed-overs score in the overs field. Include bowler, batter, supplied shotDescription and fieldingAction exactly when present, result, totalRuns, score in runs/wickets, and available chase numbers. Do not infer pressure, momentum, intent, or crowd reaction. Do not mention demos or simulations or add facts. Use only this JSON: ${evidence}`, { maxCompletionTokens: 64 }));
     validateAiCommentary(text, event, evidence);
     await saveCommentary(text, event);
   } catch (error) {
@@ -618,7 +665,7 @@ async function persistDelivery(input) {
     console.error(`Match state synchronization failed: ${error.message}`);
   }
   io.to(MATCH_KEY).emit('message', event);
-  void sendWicketPush(event).catch((error) => console.error(`Wicket push fan-out failed: ${error.message}`));
+  void sendMatchPush(event).catch((error) => console.error(`Match push fan-out failed: ${error.message}`));
   if (storageReady()) {
     void Commentary.updateOne(
       { matchKey: MATCH_KEY, seq: event.seq },
@@ -790,6 +837,8 @@ app.get('/api/push/vapid-public-key', (_req, res) => {
 
 app.post('/api/push/subscribe', authenticate, asyncRoute(async (req, res) => {
   const subscription = req.body || {};
+  const eventTypes = normalizePushEventTypes(subscription.eventTypes);
+  if (!eventTypes) return res.status(400).json({ error: 'Choose valid match notification types' });
   if (!validPushEndpoint(subscription.endpoint) || !validPushKeys(subscription.keys)) {
     return res.status(400).json({ error: 'A valid browser push subscription is required' });
   }
@@ -797,10 +846,33 @@ app.post('/api/push/subscribe', authenticate, asyncRoute(async (req, res) => {
   if (!storageReady()) return res.status(503).json({ error: 'Database is required to save push subscriptions' });
   await PushSubscription.findOneAndUpdate(
     { endpoint: subscription.endpoint },
-    { $set: { matchKey: MATCH_KEY, userId: req.user.id, endpoint: subscription.endpoint, keys: subscription.keys } },
+    { $set: { matchKey: MATCH_KEY, userId: req.user.id, endpoint: subscription.endpoint, keys: subscription.keys, eventTypes } },
     { upsert: true, new: true, runValidators: true },
   );
   res.status(201).json({ ok: true });
+}));
+
+app.get('/api/push/preferences', authenticate, asyncRoute(async (req, res) => {
+  const { endpoint } = req.query;
+  if (!validPushEndpoint(endpoint)) return res.status(400).json({ error: 'A valid browser push endpoint is required' });
+  if (!storageReady()) return res.status(503).json({ error: 'Database is required to read push preferences' });
+  const subscription = await PushSubscription.findOne({ matchKey: MATCH_KEY, userId: req.user.id, endpoint }).select('eventTypes').lean();
+  res.json({ subscribed: Boolean(subscription), eventTypes: subscription?.eventTypes || ['wicket'] });
+}));
+
+app.post('/api/push/preferences', authenticate, asyncRoute(async (req, res) => {
+  const { endpoint } = req.body || {};
+  const eventTypes = normalizePushEventTypes(req.body?.eventTypes);
+  if (!eventTypes) return res.status(400).json({ error: 'Choose valid match notification types' });
+  if (!validPushEndpoint(endpoint)) return res.status(400).json({ error: 'A valid browser push endpoint is required' });
+  if (!storageReady()) return res.status(503).json({ error: 'Database is required to save push preferences' });
+  const result = await PushSubscription.updateOne(
+    { matchKey: MATCH_KEY, userId: req.user.id, endpoint },
+    { $set: { eventTypes } },
+    { runValidators: true },
+  );
+  if (result.matchedCount === 0) return res.status(404).json({ error: 'No push subscription was found for this account' });
+  res.json({ ok: true, eventTypes });
 }));
 
 app.post('/api/push/unsubscribe', authenticate, asyncRoute(async (req, res) => {
@@ -816,6 +888,26 @@ app.get('/api/matches/:id', (req, res) => {
   if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
   res.json(match());
 });
+
+app.get('/api/matches/:id/tactical-context', asyncRoute(async (req, res) => {
+  if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
+  res.set('Cache-Control', 'no-store');
+  res.json(await tacticalContext());
+}));
+
+app.post('/api/matches/:id/tactical-scenario', asyncRoute(async (req, res) => {
+  if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
+  const context = await tacticalContext();
+  if (context.match.inningsStatus !== 'live') {
+    return res.status(409).json({ error: 'What-if scenarios are available only while an innings is live' });
+  }
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json(simulateWhatIf(context.match, req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+}));
 
 app.get('/api/matches/:id/balls', asyncRoute(async (req, res) => {
   if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
@@ -965,6 +1057,57 @@ app.post('/api/matches/:id/ask', asyncRoute(async (req, res) => {
   res.json({ answer: selected.map(({ text }) => text).join(' '), grounded: true, source: 'match-data' });
 }));
 
+app.post('/api/matches/:id/tactical-analysis', withOptionalAuth, asyncRoute(async (req, res) => {
+  if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
+  const { question, history } = req.body || {};
+  if (typeof question !== 'string' || !question.trim()) return res.status(400).json({ error: 'Question is required' });
+  if (question.trim().length > 300) return res.status(400).json({ error: 'Question must be 300 characters or fewer' });
+  let conversation;
+  try {
+    conversation = normalizeTacticalHistory(history);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  if (process.env.GROQ_ENABLED === 'false') {
+    return res.status(503).json({ error: 'Groq tactical analysis is disabled on the server' });
+  }
+  const tacticalApiKey = process.env.GROQ_TACTICAL_API_KEY || process.env.GROQ_API_KEY;
+  if (!tacticalApiKey) {
+    return res.status(503).json({ error: 'Groq tactical analysis is not configured on the server' });
+  }
+  const rate = canRequestTacticalAnalysis(req.user?.id || req.ip || req.socket.remoteAddress || 'unknown');
+  if (!rate.allowed) {
+    res.set('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+    return res.status(429).json({ error: 'Tactical analysis is temporarily rate limited. Please try again shortly.' });
+  }
+
+  const context = await tacticalContext();
+  let response;
+  try {
+    response = await askAI(buildTacticalPrompt(context, question.trim(), conversation), {
+      timeout: 20_000,
+      maxCompletionTokens: 900,
+      apiKey: tacticalApiKey,
+    });
+  } catch (error) {
+    console.error(`Groq tactical analysis failed: ${error.message}`);
+    if (error.retryAfterMs) res.set('Retry-After', String(Math.ceil(error.retryAfterMs / 1000)));
+    const status = error.retryAfterMs ? 429 : 502;
+    const message = error.retryAfterMs
+      ? process.env.GROQ_TACTICAL_API_KEY
+        ? 'The Tactical Room Groq quota is exhausted. Retry after the quota resets.'
+        : 'The shared Groq quota is exhausted. Configure GROQ_TACTICAL_API_KEY with a separately quota-limited Groq project key for Tactical Room, then retry after reset.'
+      : error.message || 'Groq tactical analysis is unavailable';
+    return res.status(status).json({ error: message });
+  }
+  try {
+    res.json({ analysis: parseTacticalAnalysis(response), groundedIn: context });
+  } catch (error) {
+    console.error(`Groq tactical response validation failed: ${error.message}`);
+    return res.status(502).json({ error: 'Groq returned an invalid tactical analysis. Please try again.' });
+  }
+}));
+
 app.post('/api/matches/:id/predictions', authenticate, asyncRoute(async (req, res) => {
   if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
   const { innings, over, bucket } = req.body || {};
@@ -1026,6 +1169,94 @@ app.get('/api/matches/:id/poll', authenticate, asyncRoute(async (req, res) => {
   const options = ['0-5','6-10','11+'].map(option => ({ option, votes: votes.filter(vote => vote.option === option).length }));
   res.json({ question: `How many runs will ${state.battingTeam} score in over ${over}?`, innings: state.innings, over, status: state.inningsStatus !== 'live' || state.legalBalls % 6 !== 0 ? 'LOCKED' : 'OPEN', myVote: mine?.option || null, actual: mine?.actual || null, options });
 }));
+
+async function playerOfMatchSummary(userId) {
+  const votes = await PlayerOfMatchVote.find({ matchKey: MATCH_KEY, matchCycle: state.matchCycle })
+    .select('userId playerId').lean();
+  const counts = new Map();
+  for (const vote of votes) counts.set(vote.playerId, (counts.get(vote.playerId) || 0) + 1);
+  return {
+    matchCycle: state.matchCycle,
+    votingOpen: isPlayerOfMatchVotingOpen(state),
+    totalVotes: votes.length,
+    myVote: userId ? votes.find((vote) => vote.userId === userId)?.playerId || null : null,
+    players: MATCH_PLAYERS.map((player) => ({ ...player, votes: counts.get(player.id) || 0 })),
+  };
+}
+
+app.get('/api/matches/:id/player-of-match', withOptionalAuth, asyncRoute(async (req, res) => {
+  if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
+  if (!storageReady()) return res.status(503).json({ error: 'Database is required for Player of the Match voting' });
+  res.json(await playerOfMatchSummary(req.user?.id));
+}));
+
+app.post('/api/matches/:id/player-of-match/vote', authenticate, asyncRoute(async (req, res) => {
+  if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
+  const player = MATCH_PLAYERS.find((candidate) => candidate.id === req.body?.playerId);
+  if (!player) return res.status(400).json({ error: 'Choose a valid player' });
+  if (!isPlayerOfMatchVotingOpen(state)) return res.status(423).json({ error: 'Voting is closed for this match' });
+  if (!storageReady()) return res.status(503).json({ error: 'Database is required to save your vote' });
+  const filter = { matchKey: MATCH_KEY, matchCycle: state.matchCycle, userId: req.user.id };
+  const update = { $set: { userName: req.user.name, playerId: player.id, playerName: player.name, team: player.team } };
+  try {
+    await PlayerOfMatchVote.findOneAndUpdate(filter, update, { upsert: true, new: true, runValidators: true });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    await PlayerOfMatchVote.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+  }
+  const summary = await playerOfMatchSummary(req.user.id);
+  const publicSummary = { ...summary };
+  delete publicSummary.myVote;
+  io.to(MATCH_KEY).emit('player-of-match-votes', publicSummary);
+  res.json(summary);
+}));
+
+async function matchWinnerSummary(userId) {
+  const votes = await MatchWinnerVote.find({ matchKey: MATCH_KEY, matchCycle: state.matchCycle })
+    .select('userId team').lean();
+  const counts = new Map();
+  for (const vote of votes) counts.set(vote.team, (counts.get(vote.team) || 0) + 1);
+  const teams = [...new Set([state.battingTeam, state.bowlingTeam].filter(Boolean))];
+  return {
+    matchCycle: state.matchCycle,
+    votingOpen: isPlayerOfMatchVotingOpen(state),
+    totalVotes: votes.length,
+    myVote: userId ? votes.find((vote) => vote.userId === userId)?.team || null : null,
+    teams: teams.map((team) => ({ team, votes: counts.get(team) || 0 })),
+  };
+}
+
+app.get('/api/matches/:id/match-winner', withOptionalAuth, asyncRoute(async (req, res) => {
+  if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
+  if (!storageReady()) return res.status(503).json({ error: 'Database is required for match winner predictions' });
+  res.json(await matchWinnerSummary(req.user?.id));
+}));
+
+app.post('/api/matches/:id/match-winner/vote', authenticate, asyncRoute(async (req, res) => {
+  if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
+  const teams = [...new Set([state.battingTeam, state.bowlingTeam].filter(Boolean))];
+  const team = req.body?.team;
+  if (typeof team !== 'string' || !teams.includes(team)) return res.status(400).json({ error: 'Choose a valid match winner' });
+  if (!isPlayerOfMatchVotingOpen(state)) return res.status(423).json({ error: 'Winner predictions are closed for this match' });
+  if (!storageReady()) return res.status(503).json({ error: 'Database is required to save your prediction' });
+  const filter = { matchKey: MATCH_KEY, matchCycle: state.matchCycle, userId: req.user.id };
+  try {
+    await MatchWinnerVote.findOneAndUpdate(
+      filter,
+      { $set: { userName: req.user.name, team } },
+      { upsert: true, new: true, runValidators: true },
+    );
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    await MatchWinnerVote.findOneAndUpdate(filter, { $set: { userName: req.user.name, team } }, { new: true, runValidators: true });
+  }
+  const summary = await matchWinnerSummary(req.user.id);
+  const publicSummary = { ...summary };
+  delete publicSummary.myVote;
+  io.to(MATCH_KEY).emit('match-winner-votes', publicSummary);
+  res.json(summary);
+}));
+
 app.post('/api/matches/:id/poll/vote', authenticate, asyncRoute(async (req, res) => {
   if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
   const { option } = req.body || {}, over = Math.floor(state.legalBalls / 6) + 1;

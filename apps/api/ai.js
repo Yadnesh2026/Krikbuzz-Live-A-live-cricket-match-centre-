@@ -3,9 +3,8 @@ import { parseEvidenceSelection } from './grounding.js';
 const model=process.env.GROQ_MODEL||'qwen/qwen3.8-27b';
 const endpoint='https://api.groq.com/openai/v1/chat/completions';
 
-export async function askAI(prompt,{timeout=15000,maxCompletionTokens=96}={}){
+export async function askAI(prompt,{timeout=15000,maxCompletionTokens=96,apiKey=process.env.GROQ_API_KEY}={}){
  if(process.env.GROQ_ENABLED==='false')throw new Error('Groq is disabled');
- const apiKey=process.env.GROQ_API_KEY;
  if(!apiKey)throw new Error('GROQ_API_KEY is not configured');
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
  try{

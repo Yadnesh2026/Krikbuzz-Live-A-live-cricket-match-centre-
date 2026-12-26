@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createMatchState,
+  estimateChaseWinProbability,
   inningsComplete,
+  isPlayerOfMatchVotingOpen,
+  MATCH_PLAYERS,
   MAX_OVERS,
   MAX_BOWLER_OVERS,
   nextMatchPhase,
@@ -24,6 +27,27 @@ test('initial demo state includes full batting and bowling scorecards', () => {
   assert.equal(state.strikerId, state.batters[0].id);
   assert.equal(state.nonStrikerId, state.batters[1].id);
   assert.equal(publicMatchState(state).currentBowler.id, state.currentBowlerId);
+  assert.equal(publicMatchState(state).winProbability, null);
+  assert.equal(MATCH_PLAYERS.length, 22);
+  assert.equal(new Set(MATCH_PLAYERS.map((player) => player.id)).size, 22);
+});
+
+test('chase win probability is bounded and handles decisive outcomes', () => {
+  const chase = createMatchState({ innings: 2, target: 250 }, deterministic);
+  assert.equal(estimateChaseWinProbability(chase), publicMatchState(chase).winProbability);
+  assert.ok(estimateChaseWinProbability(chase) >= 1 && estimateChaseWinProbability(chase) <= 99);
+  const favorable = estimateChaseWinProbability({ ...chase, runs: 100, legalBalls: 120, wickets: 1 });
+  const unfavorable = estimateChaseWinProbability({ ...chase, target: 300, runs: 30, legalBalls: 120, wickets: 7 });
+  assert.ok(favorable > unfavorable);
+  assert.equal(estimateChaseWinProbability({ ...chase, runs: 250 }), 100);
+  assert.equal(estimateChaseWinProbability({ ...chase, wickets: 10, runs: 200 }), 0);
+  assert.equal(estimateChaseWinProbability({ ...chase, legalBalls: MAX_OVERS * 6, runs: 200 }), 0);
+});
+
+test('player-of-the-match voting remains open until the chase ends', () => {
+  assert.equal(isPlayerOfMatchVotingOpen(fresh()), true);
+  assert.equal(isPlayerOfMatchVotingOpen({ inningsInMatch: 1, inningsStatus: 'completed', status: 'live' }), true);
+  assert.equal(isPlayerOfMatchVotingOpen({ inningsInMatch: 2, inningsStatus: 'completed', status: 'completed' }), false);
 });
 
 test('runs, balls faced, boundaries, strike rate and strike update on each delivery', () => {
@@ -52,6 +76,8 @@ test('wides do not count as legal balls or balls faced and completed runs rotate
   assert.equal(state.legalBalls, 0);
   assert.equal(state.batters[0].ballsFaced, 0);
   assert.equal(state.bowlers[0].runsConceded, 2);
+  assert.equal(state.bowlers[0].wides, 1);
+  assert.equal(publicMatchState(state).extras.wides, 2);
   assert.equal(state.strikerId, state.batters[1].id);
   assert.equal(state.recentBalls[0].ball, null);
 });
@@ -82,6 +108,8 @@ test('no-balls are illegal and run-outs are not credited to the bowler', () => {
   assert.equal(state.legalBalls, 0);
   assert.equal(state.batters[0].ballsFaced, 1);
   assert.equal(state.bowlers[0].wickets, 0);
+  assert.equal(state.bowlers[0].noBalls, 1);
+  assert.equal(publicMatchState(state).extras.noBalls, 1);
   assert.equal(state.wickets, 1);
   assert.throws(
     () => deliver(fresh(), { extraType: 'no-ball', wicket: true, dismissalType: 'caught' }),

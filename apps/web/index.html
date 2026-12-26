@@ -16,23 +16,24 @@
     <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
     <nav id="primary-nav" aria-label="Main navigation">
       <a class="active" aria-current="page" href="#home">Home</a>
-      <a href="#matches">Matches</a>
+      <a href="#matches">Live Match</a>
+      <a href="#tactical">Tactical Room</a>
       <a href="#schedule">Schedule</a>
       <a href="#predictions">Predictions</a>
       <a href="#leaderboard">Leaderboard</a>
       <a href="#community">Community</a>
     </nav>
+    <div class="nav-alerts" id="nav-alerts" role="group" aria-label="Match notifications"></div>
     <div class="user"><span class="avatar">G</span><span>Guest fan</span><span class="chev">⌄</span></div>
   </header>
   <main>
-    <div class="eyebrow"><span class="live-dot"></span> LIVE DEMO · SIMULATED MATCH</div>
     <section class="hero" id="matches">
       <div class="hero-top">
         <div class="match-meta"><span class="live-pill"><i></i> LIVE</span><span class="innings" id="innings-label">1ST INNINGS</span><span class="format-pill">ONE-DAY · 50 OVERS</span></div>
         <span class="venue" id="venue">Krikbuzz Live Ground</span>
       </div>
       <div class="scoreline">
-        <div class="team team-india"><div class="flag india" id="batting-flag" role="img" aria-label="India national flag">IN</div><div><small id="batting-code">BATTING</small><h2 id="batting-team">Waiting</h2></div></div>
+        <div class="team team-india"><div class="flag india" id="batting-flag" role="img" aria-label="India national flag"><img src="./assets/india-flag.svg" alt=""></div><div><small id="batting-code">BATTING</small><h2 id="batting-team">Waiting</h2></div></div>
         <div class="match-score">
           <div class="score-pair batting-right">
             <div class="score current-score"><small class="score-kicker" id="score-team-label">CURRENT INNINGS</small><div><strong id="score">—</strong><span>/<b id="wickets">—</b></span></div></div>
@@ -41,16 +42,22 @@
           </div>
           <div class="overs match-rate">OVERS <b id="overs">0.0</b> <span>·</span> CRR <b id="rr">0.00</b></div>
         </div>
-        <div class="team team-australia"><div class="flag aus" id="bowling-flag" role="img" aria-label="Australia national flag">AU</div><div><small id="bowling-code">BOWLING</small><h2 id="bowling-team">Waiting</h2></div></div>
+        <div class="team team-australia"><div class="flag aus" id="bowling-flag" role="img" aria-label="Australia national flag"><img src="./assets/australia-flag.svg" alt=""></div><div><small id="bowling-code">BOWLING</small><h2 id="bowling-team">Waiting</h2></div></div>
       </div>
       <div class="hero-bottom"><span>Live match centre</span><span id="match-status">Connecting to live match</span><span id="match-result"></span></div>
     </section>
     <div class="layout">
       <div class="left">
         <section class="card innings-card">
-          <div class="section-title"><div><span class="bar"></span><h3>Batters at the crease</h3></div><span class="muted" id="innings-team">LIVE MATCH</span></div>
+          <div class="section-title"><div><span class="bar"></span><h3>At the crease</h3></div><span class="muted" id="innings-team">LIVE MATCH</span></div>
           <div class="players" id="batters"><div class="list-state">Waiting for persisted match state…</div></div>
-          <div class="bowling-unit-heading"><div><span class="bar"></span><h4>Bowling unit</h4></div><span class="muted">LIVE FIGURES</span></div>
+        </section>
+        <section class="card other-batters-card">
+          <div class="section-title"><div><span class="bar"></span><h3>Batting scorecard</h3></div><span class="muted">INNINGS</span></div>
+          <div id="other-batters" class="players"><div class="list-state">Waiting for persisted match state…</div></div>
+        </section>
+        <section class="card bowling-card">
+          <div class="section-title"><div><span class="bar"></span><h3>Bowling unit</h3></div><span class="muted">LIVE FIGURES</span></div>
           <div id="bowlers" class="bowler-list"><div class="list-state">Waiting for bowling figures…</div></div>
         </section>
         <section class="card">
@@ -58,10 +65,9 @@
           <div class="commentary" id="commentary" aria-live="polite">
             <span class="mic" aria-hidden="true">◖</span>
             <div class="commentary-copy">
-              <div class="commentary-heading"><small>COMMENTARY BOX</small><span class="commentary-delivery" id="commentary-delivery">WAITING FOR DELIVERY</span><span class="commentary-on-air">MAYA &amp; RAVI · ON AIR</span></div>
+              <div class="commentary-heading"><small>COMMENTARY BOX</small><span class="commentary-delivery" id="commentary-delivery">WAITING FOR DELIVERY</span><span class="commentary-on-air">BALL-BY-BALL · GROUNDED</span></div>
               <div class="commentary-lines" id="commentary-lines">
-                <p class="commentary-line"><b>Maya</b><span>Waiting for the next delivery.</span></p>
-                <p class="commentary-line"><b>Ravi</b><span>We’ll keep you across the action as the over unfolds.</span></p>
+                <p class="commentary-line"><span>Waiting for the next delivery.</span></p>
               </div>
             </div>
             <time>LIVE</time>

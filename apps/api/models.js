@@ -8,5 +8,17 @@ export const ChatMessage=mongoose.models.ChatMessage||mongoose.model('ChatMessag
 export const Commentary=mongoose.models.Commentary||mongoose.model('Commentary',new Schema({matchKey:String,seq:Number,matchCycle:Number,innings:Number,over:Number,text:String,status:{type:String,default:'pending'}},{timestamps:true}).index({matchKey:1,seq:1},{unique:true}));
 export const InningsSummary=mongoose.models.InningsSummary||mongoose.model('InningsSummary',new Schema({matchKey:{type:String,required:true},matchCycle:{type:Number,required:true},innings:{type:Number,required:true},battingTeam:{type:String,required:true},bowlingTeam:{type:String,required:true},runs:{type:Number,required:true},wickets:{type:Number,required:true},legalBalls:{type:Number,required:true},highlights:{type:[String],validate:value=>value.length===3},source:{type:String,enum:['ai','fallback'],required:true}},{timestamps:true}).index({matchKey:1,matchCycle:1,innings:1},{unique:true}).index({matchKey:1,createdAt:-1}));
 export const PollVote=mongoose.models.PollVote||mongoose.model('PollVote',new Schema({matchKey:{type:String,required:true},matchCycle:{type:Number,required:true},innings:{type:Number,required:true},over:{type:Number,required:true},userId:{type:String,required:true},userName:String,option:{type:String,enum:['0-5','6-10','11+'],required:true},actual:String,settledAt:Date},{timestamps:true}).index({matchKey:1,matchCycle:1,innings:1,over:1,userId:1},{unique:true}).index({matchKey:1,matchCycle:1,innings:1,over:1}));
-export const PushSubscription=mongoose.models.PushSubscription||mongoose.model('PushSubscription',new Schema({matchKey:{type:String,required:true},userId:{type:String,required:true,index:true},endpoint:{type:String,required:true,unique:true},keys:{p256dh:{type:String,required:true},auth:{type:String,required:true}}},{timestamps:true}).index({matchKey:1,userId:1}));
+export const PlayerOfMatchVote=mongoose.models.PlayerOfMatchVote||mongoose.model('PlayerOfMatchVote',new Schema({
+ matchKey:{type:String,required:true},matchCycle:{type:Number,required:true},userId:{type:String,required:true},
+ userName:{type:String,required:true},playerId:{type:String,required:true},playerName:{type:String,required:true},team:{type:String,required:true}
+},{timestamps:true}).index({matchKey:1,matchCycle:1,userId:1},{unique:true}).index({matchKey:1,matchCycle:1,playerId:1}));
+export const MatchWinnerVote=mongoose.models.MatchWinnerVote||mongoose.model('MatchWinnerVote',new Schema({
+ matchKey:{type:String,required:true},matchCycle:{type:Number,required:true},userId:{type:String,required:true},
+ userName:{type:String,required:true},team:{type:String,required:true}
+},{timestamps:true}).index({matchKey:1,matchCycle:1,userId:1},{unique:true}).index({matchKey:1,matchCycle:1,team:1}));
+export const PushSubscription=mongoose.models.PushSubscription||mongoose.model('PushSubscription',new Schema({
+ matchKey:{type:String,required:true},userId:{type:String,required:true,index:true},endpoint:{type:String,required:true,unique:true},
+ keys:{p256dh:{type:String,required:true},auth:{type:String,required:true}},
+ eventTypes:{type:[{type:String,enum:['wicket','boundary','innings-break']}],default:['wicket']}
+},{timestamps:true}).index({matchKey:1,userId:1}));
 export async function connectDatabase(uri){if(!uri)return false;await mongoose.connect(uri,{serverSelectionTimeoutMS:5000});return true}

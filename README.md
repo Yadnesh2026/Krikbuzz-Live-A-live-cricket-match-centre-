@@ -35,6 +35,13 @@ The platform combines a backend-driven cricket simulator, WebSocket communicatio
 - Protection against abusive messages and unsupported statistical claims.
 - Grounded fallback behavior when Groq is unavailable.
 
+### 🧠 Match Intelligence Centre
+- Live 0–100 pressure heuristic, momentum by recent over, and batter-versus-bowler figures from stored deliveries.
+- Attacking, balanced and defensive field presets that update the interactive field.
+- Rule-based tactical recommendations using the current score, wickets, rates and recorded overs.
+- A what-if next-over simulator that never writes to or changes the live match.
+- Pressure and field suggestions are heuristics, not win probabilities or verified live field tracking.
+
 ### 🎯 Over Predictions
 - Predict the runs scored in the next over.
 - Prediction buckets: 0–5, 6–10 and 11+.
@@ -124,6 +131,7 @@ PORT=4000
 JWT_SECRET=your_secure_jwt_secret
 MONGODB_URL=your_mongodb_connection_string
 GROQ_API_KEY=
+GROQ_TACTICAL_API_KEY=
 GROQ_ENABLED=true
 WEB_ORIGIN=http://localhost:3001
 REDIS_URL=
@@ -135,7 +143,7 @@ VAPID_SUBJECT=
 VITE_API_URL=
 ```
 
-Create `JWT_SECRET` from a cryptographically random value of at least 32 bytes. MongoDB and JWT are required for normal API startup. Groq, Redis, Upstash chat rate limiting, and Web Push are optional. To share chat limits between instances, set both Upstash REST credentials. To run multiple API instances, also set the same Upstash TLS `REDIS_URL` on every instance; Redis elects one simulator leader and synchronizes match state between instances. Do not run multiple API instances without Redis. To enable push alerts, generate a VAPID key pair with `npx web-push generate-vapid-keys`, set both keys, and set `VAPID_SUBJECT` to a contact URI such as `mailto:you@example.com`. Set `VITE_API_URL` to the public API origin when the web app and API are deployed separately. `WEB_ORIGIN` must contain the frontend origin (comma-separated when there is more than one).
+Create `JWT_SECRET` from a cryptographically random value of at least 32 bytes. MongoDB and JWT are required for normal API startup. Groq, Redis, Upstash chat rate limiting, and Web Push are optional. `GROQ_TACTICAL_API_KEY` is an optional server-only key used exclusively for Tactical Room analysis; when unset, Tactical Room uses `GROQ_API_KEY`. To keep Tactical Room usage separate, use a key from a separately quota-limited Groq project or organization—another key under the same quota may not provide additional capacity. To share chat limits between instances, set both Upstash REST credentials. To run multiple API instances, also set the same Upstash TLS `REDIS_URL` on every instance; Redis elects one simulator leader and synchronizes match state between instances. Do not run multiple API instances without Redis. To enable push alerts, generate a VAPID key pair with `npx web-push generate-vapid-keys`, set both keys, and set `VAPID_SUBJECT` to a contact URI such as `mailto:you@example.com`. Set `VITE_API_URL` to the public API origin when the web app and API are deployed separately. `WEB_ORIGIN` must contain the frontend origin (comma-separated when there is more than one).
 
 Never commit your actual `.env` file or API keys.
 
@@ -181,6 +189,9 @@ http://localhost:4000
 | POST | `/api/auth/login` | User login |
 | GET | `/api/matches` | Get matches |
 | GET | `/api/matches/:id/balls?since=:seq` | Retrieve deliveries |
+| GET | `/api/matches/:id/tactical-context` | Get backend-grounded live context for the Tactical Room |
+| POST | `/api/matches/:id/tactical-scenario` | Calculate a what-if scenario without changing the match |
+| POST | `/api/matches/:id/tactical-analysis` | Get a Groq tactical analysis using the current match context |
 | POST | `/api/matches/:id/predictions` | Submit prediction |
 | GET | `/api/matches/:id/leaderboard` | Get leaderboard |
 | POST | `/api/matches/:id/chat` | Send fan message |
@@ -208,8 +219,10 @@ Refer to the backend implementation for exact request formats and authentication
 4. Socket.IO broadcasts new deliveries to connected fans.
 5. The frontend updates the scoreboard and player statistics in real time.
 6. Groq optionally assists with grounded commentary, moderation, and innings highlights; Ask the Match answers are composed from server-owned facts.
-7. Fans submit over predictions and earn points based on actual results.
-8. Opted-in, signed-in fans receive background push alerts for wickets.
+7. The Match Intelligence Centre recalculates pressure, matchup, momentum and rule-based advice from backend state and stored deliveries; what-if requests only calculate a hypothetical response.
+8. Groq remains optional for enhanced Tactical Room analysis and bounded follow-ups; its API key stays server-side.
+9. Fans submit over predictions and earn points based on actual results.
+10. Opted-in, signed-in fans receive background push alerts for wickets.
 
 ---
 

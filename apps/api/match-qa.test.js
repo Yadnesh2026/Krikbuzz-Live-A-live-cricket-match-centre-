@@ -11,6 +11,10 @@ test('match Q&A facts are selected only for supported scorecard intents',()=>{
  const batters=groundedFactCandidates('Who is batting right now?',snapshot);
  assert.equal(batters.length,1);
  assert.match(batters[0].text,/Asha Rao, 42 from 30 balls/);
+ const topScorer=groundedFactCandidates('Who is the top scorer?',snapshot);
+ assert.equal(topScorer.length,1);
+ assert.match(topScorer[0].text,/Asha Rao with 42 runs from 30 balls/);
+ assert.deepEqual(groundedFactCandidates('What is the crowd temperature?',snapshot),[]);
  const unsupported=groundedFactCandidates('Who will win the match?',snapshot);
  assert.deepEqual(unsupported,[]);
  assert.deepEqual(groundedFactCandidates('Predict how many runs India will score next over',snapshot),[]);

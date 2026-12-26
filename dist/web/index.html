@@ -9,8 +9,8 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <script type="module" crossorigin src="/assets/index-LrSugl-w.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-DTl0A3Si.css">
+  <script type="module" crossorigin src="/assets/index-CyvYqDAi.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-D0MUwBZL.css">
 </head>
 <body>
   <header class="top">
@@ -18,23 +18,24 @@
     <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
     <nav id="primary-nav" aria-label="Main navigation">
       <a class="active" aria-current="page" href="#home">Home</a>
-      <a href="#matches">Matches</a>
+      <a href="#matches">Live Match</a>
+      <a href="#tactical">Tactical Room</a>
       <a href="#schedule">Schedule</a>
       <a href="#predictions">Predictions</a>
       <a href="#leaderboard">Leaderboard</a>
       <a href="#community">Community</a>
     </nav>
+    <div class="nav-alerts" id="nav-alerts" role="group" aria-label="Match notifications"></div>
     <div class="user"><span class="avatar">G</span><span>Guest fan</span><span class="chev">⌄</span></div>
   </header>
   <main>
-    <div class="eyebrow"><span class="live-dot"></span> LIVE DEMO · SIMULATED MATCH</div>
     <section class="hero" id="matches">
       <div class="hero-top">
         <div class="match-meta"><span class="live-pill"><i></i> LIVE</span><span class="innings" id="innings-label">1ST INNINGS</span><span class="format-pill">ONE-DAY · 50 OVERS</span></div>
         <span class="venue" id="venue">Krikbuzz Live Ground</span>
       </div>
       <div class="scoreline">
-        <div class="team team-india"><div class="flag india" id="batting-flag" role="img" aria-label="India national flag">IN</div><div><small id="batting-code">BATTING</small><h2 id="batting-team">Waiting</h2></div></div>
+        <div class="team team-india"><div class="flag india" id="batting-flag" role="img" aria-label="India national flag"><img src="data:image/svg+xml,%3csvg%20xmlns='http://www.w3.org/2000/svg'%20xmlns:xlink='http://www.w3.org/1999/xlink'%20width='900'%20height='600'%20viewBox='-45%20-30%2090%2060'%20fill='%2307038D'%3e%3ctitle%3eFlag%20of%20India%3c/title%3e%3cpath%20fill='%23FFF'%20d='m-45-30h90v60h-90z'/%3e%3cpath%20fill='%23FF6820'%20d='m-45-30h90v20h-90z'/%3e%3cpath%20fill='%23046A38'%20d='m-45%2010h90v20h-90z'/%3e%3ccircle%20r='9.25'/%3e%3ccircle%20fill='%23FFF'%20r='8'/%3e%3ccircle%20r='1.6'/%3e%3cg%20id='d'%3e%3cg%20id='c'%3e%3cg%20id='b'%3e%3cg%20id='a'%3e%3cpath%20d='m0-8%20.3%204.81409L0-.80235-.3-3.18591z'/%3e%3ccircle%20transform='rotate(7.5)'%20r='0.35'%20cy='-8'/%3e%3c/g%3e%3cuse%20xlink:href='%23a'%20transform='scale(-1)'/%3e%3c/g%3e%3cuse%20xlink:href='%23b'%20transform='rotate(15)'/%3e%3c/g%3e%3cuse%20xlink:href='%23c'%20transform='rotate(30)'/%3e%3c/g%3e%3cuse%20xlink:href='%23d'%20transform='rotate(60)'/%3e%3cuse%20xlink:href='%23d'%20transform='rotate(120)'/%3e%3c/svg%3e" alt=""></div><div><small id="batting-code">BATTING</small><h2 id="batting-team">Waiting</h2></div></div>
         <div class="match-score">
           <div class="score-pair batting-right">
             <div class="score current-score"><small class="score-kicker" id="score-team-label">CURRENT INNINGS</small><div><strong id="score">—</strong><span>/<b id="wickets">—</b></span></div></div>
@@ -43,16 +44,22 @@
           </div>
           <div class="overs match-rate">OVERS <b id="overs">0.0</b> <span>·</span> CRR <b id="rr">0.00</b></div>
         </div>
-        <div class="team team-australia"><div class="flag aus" id="bowling-flag" role="img" aria-label="Australia national flag">AU</div><div><small id="bowling-code">BOWLING</small><h2 id="bowling-team">Waiting</h2></div></div>
+        <div class="team team-australia"><div class="flag aus" id="bowling-flag" role="img" aria-label="Australia national flag"><img src="data:image/svg+xml,%3c?xml%20version='1.0'%20encoding='UTF-8'?%3e%3csvg%20xmlns='http://www.w3.org/2000/svg'%20xmlns:xlink='http://www.w3.org/1999/xlink'%20width='1280'%20height='640'%20viewBox='0%200%2010080%205040'%3e%3cdefs%3e%3cclipPath%20id='c1'%3e%3cpath%20d='M0,0H6V3H0z'/%3e%3c/clipPath%3e%3cclipPath%20id='c2'%3e%3cpath%20d='M0,0V1.5H6V3H6zM6,0H3V3H0V3z'/%3e%3c/clipPath%3e%3cpath%20id='Star7'%20d='M0,-360%2069.421398,-144.155019%20281.459334,-224.456329%20155.988466,-35.603349%20350.974048,80.107536%20125.093037,99.758368%20156.198146,324.348792%200,160%20-156.198146,324.348792%20-125.093037,99.758368%20-350.974048,80.107536%20-155.988466,-35.603349%20-281.459334,-224.456329%20-69.421398,-144.155019z'/%3e%3cpath%20id='Star5'%20d='M0,-210%2054.859957,-75.508253%20199.721868,-64.893569%2088.765275,28.841586%20123.434903,169.893569%200,93.333333%20-123.434903,169.893569%20-88.765275,28.841586%20-199.721868,-64.893569%20-54.859957,-75.508253z'/%3e%3c/defs%3e%3cg%20transform='scale(840)'%3e%3crect%20width='12'%20height='6'%20fill='%2300008b'/%3e%3cpath%20d='M0,0%206,3M6,0%200,3'%20stroke='%23fff'%20stroke-width='0.6'%20clip-path='url(%23c1)'/%3e%3cpath%20d='M0,0%206,3M6,0%200,3'%20stroke='%23f00'%20stroke-width='0.4'%20clip-path='url(%23c2)'/%3e%3cpath%20d='M3,0V3M0,1.5H6'%20stroke='%23fff'/%3e%3cpath%20d='M3,0V3M0,1.5H6'%20stroke='%23f00'%20stroke-width='0.6'/%3e%3c/g%3e%3cg%20fill='%23fff'%3e%3cuse%20id='Comwlth'%20xlink:href='%23Star7'%20transform='translate(2520,%203780)%20scale(2.1)'/%3e%3cuse%20id='αCrucis'%20xlink:href='%23Star7'%20x='7560'%20y='4200'/%3e%3cuse%20id='βCrucis'%20xlink:href='%23Star7'%20x='6300'%20y='2205'/%3e%3cuse%20id='γCrucis'%20xlink:href='%23Star7'%20x='7560'%20y='840'/%3e%3cuse%20id='δCrucis'%20xlink:href='%23Star7'%20x='8680'%20y='1869'/%3e%3cuse%20id='εCrucis'%20xlink:href='%23Star5'%20x='8064'%20y='2730'/%3e%3c/g%3e%3c/svg%3e" alt=""></div><div><small id="bowling-code">BOWLING</small><h2 id="bowling-team">Waiting</h2></div></div>
       </div>
       <div class="hero-bottom"><span>Live match centre</span><span id="match-status">Connecting to live match</span><span id="match-result"></span></div>
     </section>
     <div class="layout">
       <div class="left">
         <section class="card innings-card">
-          <div class="section-title"><div><span class="bar"></span><h3>Batters at the crease</h3></div><span class="muted" id="innings-team">LIVE MATCH</span></div>
+          <div class="section-title"><div><span class="bar"></span><h3>At the crease</h3></div><span class="muted" id="innings-team">LIVE MATCH</span></div>
           <div class="players" id="batters"><div class="list-state">Waiting for persisted match state…</div></div>
-          <div class="bowling-unit-heading"><div><span class="bar"></span><h4>Bowling unit</h4></div><span class="muted">LIVE FIGURES</span></div>
+        </section>
+        <section class="card other-batters-card">
+          <div class="section-title"><div><span class="bar"></span><h3>Batting scorecard</h3></div><span class="muted">INNINGS</span></div>
+          <div id="other-batters" class="players"><div class="list-state">Waiting for persisted match state…</div></div>
+        </section>
+        <section class="card bowling-card">
+          <div class="section-title"><div><span class="bar"></span><h3>Bowling unit</h3></div><span class="muted">LIVE FIGURES</span></div>
           <div id="bowlers" class="bowler-list"><div class="list-state">Waiting for bowling figures…</div></div>
         </section>
         <section class="card">
@@ -60,10 +67,9 @@
           <div class="commentary" id="commentary" aria-live="polite">
             <span class="mic" aria-hidden="true">◖</span>
             <div class="commentary-copy">
-              <div class="commentary-heading"><small>COMMENTARY BOX</small><span class="commentary-delivery" id="commentary-delivery">WAITING FOR DELIVERY</span><span class="commentary-on-air">MAYA &amp; RAVI · ON AIR</span></div>
+              <div class="commentary-heading"><small>COMMENTARY BOX</small><span class="commentary-delivery" id="commentary-delivery">WAITING FOR DELIVERY</span><span class="commentary-on-air">BALL-BY-BALL · GROUNDED</span></div>
               <div class="commentary-lines" id="commentary-lines">
-                <p class="commentary-line"><b>Maya</b><span>Waiting for the next delivery.</span></p>
-                <p class="commentary-line"><b>Ravi</b><span>We’ll keep you across the action as the over unfolds.</span></p>
+                <p class="commentary-line"><span>Waiting for the next delivery.</span></p>
               </div>
             </div>
             <time>LIVE</time>

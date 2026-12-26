@@ -1,6 +1,7 @@
 import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import {signAccessToken} from './auth.js';
+import {MATCH_PLAYERS} from './cricket.js';
 
 process.env.NODE_ENV='test';
 process.env.JWT_SECRET='route-test-signing-secret-that-is-at-least-thirty-two-bytes';
@@ -37,6 +38,38 @@ test('push subscription reports missing server VAPID configuration',async()=>{
  const response=await fetch(`${origin}/api/push/vapid-public-key`);
  assert.equal(response.status,503);
  assert.match((await response.json()).error,/web push is not configured/i);
+});
+
+test('push preference routes validate event choices before requiring MongoDB',async()=>{
+ const token=signAccessToken({id:'fan-prefs',name:'Fan',email:'fan@example.com',role:'fan'},process.env.JWT_SECRET);
+ const invalid=await post('/api/push/preferences',{endpoint:'https://example.com/endpoint',eventTypes:['innings-start']},token);
+ assert.equal(invalid.status,400);
+ const invalidSubscribe=await post('/api/push/subscribe',{endpoint:'https://example.com/endpoint',keys:{},eventTypes:['innings-start']},token);
+ assert.equal(invalidSubscribe.status,400);
+});
+
+test('Player of the Match voting requires authentication and validates players',async()=>{
+ const absent=await post('/api/matches/demo/player-of-match/vote',{playerId:'invalid'});
+ assert.equal(absent.status,401);
+ const token=signAccessToken({id:'fan-vote',name:'Fan',email:'fan@example.com',role:'fan'},process.env.JWT_SECRET);
+ const invalid=await post('/api/matches/demo/player-of-match/vote',{playerId:'invalid'},token);
+ assert.equal(invalid.status,400);
+ const valid=await post('/api/matches/demo/player-of-match/vote',{playerId:MATCH_PLAYERS[0].id},token);
+ assert.equal(valid.status,503);
+ const publicSummary=await fetch(`${origin}/api/matches/demo/player-of-match`);
+ assert.equal(publicSummary.status,503);
+});
+
+test('match winner predictions require authentication and validate teams',async()=>{
+ const absent=await post('/api/matches/demo/match-winner/vote',{team:'India'});
+ assert.equal(absent.status,401);
+ const token=signAccessToken({id:'fan-winner',name:'Fan',email:'fan@example.com',role:'fan'},process.env.JWT_SECRET);
+ const invalid=await post('/api/matches/demo/match-winner/vote',{team:'Not a playing team'},token);
+ assert.equal(invalid.status,400);
+ const valid=await post('/api/matches/demo/match-winner/vote',{team:'India'},token);
+ assert.equal(valid.status,503);
+ const summary=await fetch(`${origin}/api/matches/demo/match-winner`);
+ assert.equal(summary.status,503);
 });
 
 test('health returns the exact public contract and readiness reports Mongo separately',async()=>{
@@ -99,10 +132,24 @@ test('current score question returns live scoreboard state without model inferen
  assert.match((await response.json()).answer,/current score is \d+\/\d+ after \d+\.\d+ overs/);
 });
 
+test('top-scorer question answers from the current scorecard',async()=>{
+ const response=await post('/api/matches/demo/ask',{question:'Who is the top scorer?'});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.notEqual(body.refused,true);
+ assert.match(body.answer,/leading scorer in this innings is .+ with \d+ runs from \d+ balls/i);
+});
+
 test('match assistant refuses predictions and questions absent from recorded data',async()=>{
  const response=await post('/api/matches/demo/ask',{question:'Who will win this match?'});
  assert.equal(response.status,200);
  const body=await response.json();
  assert.equal(body.refused,true);
  assert.match(body.answer,/only answer from recorded match data/i);
+
+ const unknown=await post('/api/matches/demo/ask',{question:'What is the crowd temperature?'});
+ assert.equal(unknown.status,200);
+ const unknownBody=await unknown.json();
+ assert.equal(unknownBody.refused,true);
+ assert.match(unknownBody.answer,/only answer from recorded match data/i);
 });

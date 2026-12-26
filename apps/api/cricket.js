@@ -14,6 +14,10 @@ const squads={
  ]
 };
 
+export const MATCH_PLAYERS=Object.freeze(Object.entries(squads).flatMap(([team,players])=>players.map(([name])=>({
+ id:name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),name,team
+}))));
+
 const dismissalTypes=['bowled','caught','lbw','run-out','stumped','hit-wicket','obstructing-field','hit-ball-twice'];
 const bowlerCreditedDismissals=new Set(['bowled','caught','lbw','stumped','hit-wicket']);
 const shotDescriptions=new Set([
@@ -41,7 +45,7 @@ function createBatter([name,battingSkill,bowlingSkill],index){
 }
 
 function createBowler(player){
- return{id:player.id,name:player.name,bowlingSkill:player.bowlingSkill,legalBalls:0,runsConceded:0,wickets:0,maidens:0,currentOverRuns:0};
+ return{id:player.id,name:player.name,bowlingSkill:player.bowlingSkill,legalBalls:0,runsConceded:0,wickets:0,maidens:0,noBalls:0,wides:0,currentOverRuns:0};
 }
 
 function refreshPlayerStatus(state){
@@ -62,7 +66,7 @@ function makeInnings({seq=0,matchCycle=1,innings=1,target=null,firstInningsScore
  const state={
   schemaVersion:1,matchKey:'demo',matchCycle,innings,inningsInMatch,status:'live',inningsStatus:'live',
   battingTeam,bowlingTeam,target,firstInningsScore,lastResult,
-  runs:0,wickets:0,legalBalls:0,deliveriesInOver:0,seq,
+  runs:0,wickets:0,legalBalls:0,deliveriesInOver:0,seq,extras:{byes:0,legByes:0,noBalls:0,wides:0},
   batters:batterRoster,bowlers,strikerId:batterRoster[0].id,nonStrikerId:batterRoster[1].id,
   nextBatterIndex:2,currentBowlerId:initialBowler.id,recentBalls:[],latestCommentary:''
  };
@@ -72,6 +76,20 @@ function makeInnings({seq=0,matchCycle=1,innings=1,target=null,firstInningsScore
 
 export const emptyScore=()=>({runs:0,wickets:0,legalBalls:0,seq:0});
 
+export function estimateChaseWinProbability(state){
+ if(state.inningsInMatch!==2||!Number.isFinite(state.target))return null;
+ const runsRequired=Math.max(0,state.target-state.runs);
+ const ballsRemaining=Math.max(0,MAX_OVERS*6-state.legalBalls);
+ const wicketsRemaining=Math.max(0,10-state.wickets);
+ if(runsRequired===0)return 100;
+ if(wicketsRemaining===0||ballsRemaining===0)return 0;
+ const currentRunRate=state.legalBalls?state.runs/(state.legalBalls/6):5.5;
+ const estimatedRunRate=state.legalBalls<12?5.5:currentRunRate*0.7+5.5*0.3;
+ const requiredRunRate=runsRequired/(ballsRemaining/6);
+ const logOdds=(estimatedRunRate-requiredRunRate)*0.55+(wicketsRemaining-5)*0.11;
+ return Math.max(1,Math.min(99,Math.round(100/(1+Math.exp(-logOdds)))));
+}
+
 export function createMatchState(options={},rng=Math.random){
  return makeInnings(options,rng);
 }
@@ -79,6 +97,10 @@ export function createMatchState(options={},rng=Math.random){
 export function inningsComplete(state){
  return state.inningsStatus==='completed'||state.wickets>=10||state.legalBalls>=MAX_OVERS*6||
   (state.inningsInMatch===2&&Number.isFinite(state.target)&&state.runs>=state.target);
+}
+
+export function isPlayerOfMatchVotingOpen(state){
+ return state?.status!=='completed'&&!(state?.inningsInMatch===2&&state?.inningsStatus==='completed');
 }
 
 export function matchComplete(state){
@@ -114,10 +136,12 @@ export function publicMatchState(state){
   id:'demo',score:state.runs,status:state.status,inningsStatus:state.inningsStatus,matchCycle:state.matchCycle,
   innings:state.innings,inningsInMatch:state.inningsInMatch,battingTeam:state.battingTeam,
   bowlingTeam:state.bowlingTeam,target:state.target,firstInningsScore:state.firstInningsScore,
+  winProbability:estimateChaseWinProbability(state),
   lastResult:state.lastResult,runs:state.runs,wickets:state.wickets,legalBalls:state.legalBalls,
   deliveriesInOver:Number.isInteger(state.deliveriesInOver)?state.deliveriesInOver:state.legalBalls%6,overs:oversText(state.legalBalls),runRate:runRate(state),
   ballsRemaining:state.inningsInMatch===2?ballsRemaining:null,
   runsRequired:state.inningsInMatch===2?runsRequired:null,requiredRunRate,
+  extras:{byes:0,legByes:0,noBalls:0,wides:0,...state.extras},
   batters:state.batters.map(batter=>({...batter,strikeRate:batter.ballsFaced?Number((batter.runs/batter.ballsFaced*100).toFixed(2)):0})),
   bowlers:state.bowlers.map(bowler=>({...bowler,overs:oversText(bowler.legalBalls),economy:bowler.legalBalls?Number((bowler.runsConceded/(bowler.legalBalls/6)).toFixed(2)):0})),
   strikerId:state.strikerId,nonStrikerId:state.nonStrikerId,
@@ -195,12 +219,16 @@ export function scoreDelivery(state,input,rng=Math.random){
  const conceded=delivery.runs+bowlerExtras;
  bowler.runsConceded+=conceded;
  bowler.currentOverRuns+=conceded;
+ if(delivery.extraType==='wide')bowler.wides=(bowler.wides||0)+1;
+ if(delivery.extraType==='no-ball')bowler.noBalls=(bowler.noBalls||0)+1;
+ const extrasKey={wide:'wides','no-ball':'noBalls',bye:'byes','leg-bye':'legByes'}[delivery.extraType];
+ if(extrasKey)next.extras={byes:0,legByes:0,noBalls:0,wides:0,...state.extras,[extrasKey]:(state.extras?.[extrasKey]||0)+delivery.extras};
  if(legal)bowler.legalBalls++;
 
  const dismissedId=delivery.wicket?(delivery.dismissedBatter==='non-striker'?nonStriker.id:striker.id):null;
  if(delivery.wicket){
   const dismissed=next.batters.find(batter=>batter.id===dismissedId);
-  dismissed.status='out';dismissed.onStrike=false;
+  dismissed.status='out';dismissed.dismissalType=delivery.dismissalType;dismissed.onStrike=false;
   if(delivery.extraType!=='no-ball'&&bowlerCreditedDismissals.has(delivery.dismissalType))bowler.wickets++;
  }
  let runsForStrike=delivery.runs;

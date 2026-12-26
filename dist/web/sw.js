@@ -1,8 +1,13 @@
 const CACHE_NAME = 'krikbuzz-shell-v1';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const DEV_SERVER = ['localhost', '127.0.0.1'].includes(self.location.hostname) && self.location.port === '3001';
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
+    if (DEV_SERVER) {
+      await self.skipWaiting();
+      return;
+    }
     const response = await fetch('/index.html');
     if (!response.ok) throw new Error(`Could not load offline app shell: ${response.status}`);
     const html = await response.clone().text();
@@ -23,6 +28,7 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
+  if (DEV_SERVER) return;
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then(response => {
