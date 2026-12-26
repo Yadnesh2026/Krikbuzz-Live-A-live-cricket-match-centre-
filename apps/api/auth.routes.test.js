@@ -23,6 +23,22 @@ test('protected routes reject absent and invalid bearer tokens',async()=>{
  assert.equal(invalid.status,401);
 });
 
+test('push endpoints require authentication and valid subscription data',async()=>{
+ const absent=await post('/api/push/subscribe',{endpoint:'https://fcm.googleapis.com/test',keys:{}});
+ assert.equal(absent.status,401);
+ const token=signAccessToken({id:'fan-push',name:'Fan',email:'fan@example.com',role:'fan'},process.env.JWT_SECRET);
+ const invalid=await post('/api/push/subscribe',{endpoint:'http://127.0.0.1/private',keys:{p256dh:'invalid',auth:'invalid'}},token);
+ assert.equal(invalid.status,400);
+ const invalidUnsubscribe=await post('/api/push/unsubscribe',{endpoint:'https://example.com/endpoint'},token);
+ assert.equal(invalidUnsubscribe.status,400);
+});
+
+test('push subscription reports missing server VAPID configuration',async()=>{
+ const response=await fetch(`${origin}/api/push/vapid-public-key`);
+ assert.equal(response.status,503);
+ assert.match((await response.json()).error,/web push is not configured/i);
+});
+
 test('health returns the exact public contract and readiness reports Mongo separately',async()=>{
  const health=await fetch(`${origin}/api/health`);
  assert.equal(health.status,200);

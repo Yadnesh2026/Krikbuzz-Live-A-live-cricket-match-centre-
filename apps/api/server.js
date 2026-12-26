@@ -1,13 +1,15 @@
 import 'dotenv/config';
 import express from 'express';
 import http from 'node:http';
+import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { Server } from 'socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { createClient } from 'redis';
 import bcrypt from 'bcryptjs';
-import { User, Match, Delivery, Commentary, Prediction, ChatMessage, PollVote, InningsSummary, connectDatabase } from './models.js';
+import { User, Match, Delivery, Commentary, Prediction, ChatMessage, PollVote, InningsSummary, PushSubscription, connectDatabase } from './models.js';
 import { askAI, moderateWithFallback, selectGroundedFactIds } from './ai.js';
 import {
   createMatchState,
@@ -22,13 +24,21 @@ import { hasUnsupportedNumbers } from './grounding.js';
 import { fallbackInningsHighlights, parseInningsHighlights } from './innings-summary.js';
 import { groundedFactCandidates, MATCH_DATA_REFUSAL } from './match-qa.js';
 import { fixtureStatus, sampleFixtures } from './fixtures.js';
+import { createSimulatorLease } from './redis-coordination.js';
+import { upstashChatRateLimiter } from './lib/redis.js';
 const app = express();
+const require = createRequire(import.meta.url);
+const webPush = require('web-push');
 const httpServer = http.createServer(app);
 const io = new Server(httpServer, { path: '/ws', cors: { origin: process.env.WEB_ORIGIN || '*' } });
 const PORT = Number(process.env.PORT || 4000);
 const MATCH_KEY = 'demo';
-const TICK_MS = 5000;
+const TICK_MS = 3000;
 const REPLAY_LIMIT = 120;
+const LEASE_TTL_MS = 10_000;
+const LEASE_RENEW_MS = 2500;
+const MATCH_STATE_CHANNEL = 'krikbuzz:demo:state';
+const INSTANCE_ID = randomUUID();
 const ORIGIN = process.env.WEB_ORIGIN || '*';
 const bucketSet = new Set(['0-5', '6-10', '11+']);
 let activeMatchFans = 0;
@@ -74,6 +84,13 @@ let deliveryQueue = Promise.resolve();
 let ticker = null;
 let isTicking = false;
 let groqCommentaryBackoffUntil = 0;
+let pushConfigured = false;
+let redisPublisher = null;
+let simulatorLease = null;
+let simulatorLeaseTimer = null;
+let simulatorLeaseCheck = null;
+let isSimulatorLeader = true;
+let matchStateQueue = Promise.resolve();
 
 export function createChatRateLimiter({ maxMessages = 5, windowMs = 10_000 } = {}) {
   const messagesByUser = new Map();
@@ -118,6 +135,116 @@ const canRequestGroqCommentary = createGroqCommentaryLimiter();
 
 function storageReady() {
   return process.env.NODE_ENV !== 'test' && mongoose.connection.readyState === 1;
+}
+
+function enqueueMatchStateSync(operation) {
+  const task = matchStateQueue.then(operation);
+  matchStateQueue = task.catch(() => undefined);
+  return task;
+}
+
+async function publishMatchState(snapshot, event = null) {
+  if (!redisPublisher) return;
+  await redisPublisher.publish(MATCH_STATE_CHANNEL, JSON.stringify({
+    source: INSTANCE_ID,
+    state: snapshot,
+    event,
+  }));
+}
+
+async function applyRemoteMatchState(message) {
+  let update;
+  try {
+    update = JSON.parse(message);
+  } catch {
+    console.error('Ignoring invalid Redis match-state message');
+    return;
+  }
+  const incomingSeq = Number(update?.state?.seq);
+  if (update?.source === INSTANCE_ID || update?.state?.schemaVersion !== 1
+    || !Number.isSafeInteger(incomingSeq) || incomingSeq < state.seq) return;
+
+  await enqueueMatchStateSync(async () => {
+    if (incomingSeq > state.seq + 1) await restoreState();
+    if (incomingSeq < state.seq) return;
+    state = update.state;
+    const event = update.event;
+    if (event && event.seq === incomingSeq) {
+      balls = balls.filter((ball) => ball.seq !== incomingSeq);
+      balls.push({ ...event, type: event.type || 'ball', state: publicMatchState(state) });
+      balls.sort((left, right) => left.seq - right.seq);
+      balls = balls.slice(-REPLAY_LIMIT);
+    }
+  });
+}
+
+function validPushEndpoint(endpoint) {
+  if (typeof endpoint !== 'string') return false;
+  try {
+    const url = new URL(endpoint);
+    const host = url.hostname.toLowerCase();
+    const trustedHost = host === 'fcm.googleapis.com'
+      || host.endsWith('.push.services.mozilla.com')
+      || host.endsWith('.notify.windows.com')
+      || host.endsWith('.push.apple.com');
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password && trustedHost;
+  } catch {
+    return false;
+  }
+}
+
+function validPushKeys(keys) {
+  if (!keys || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') return false;
+  if (!/^[A-Za-z0-9_-]+$/.test(keys.p256dh) || !/^[A-Za-z0-9_-]+$/.test(keys.auth)) return false;
+  try {
+    return Buffer.from(keys.p256dh, 'base64url').length === 65
+      && Buffer.from(keys.auth, 'base64url').length === 16;
+  } catch {
+    return false;
+  }
+}
+
+function configureWebPush() {
+  const publicKey = process.env.VAPID_PUBLIC_KEY?.trim();
+  const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
+  const subject = process.env.VAPID_SUBJECT?.trim();
+  if (!publicKey && !privateKey && !subject) return false;
+  if (!publicKey || !privateKey || !subject) {
+    throw new Error('VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT must all be configured together');
+  }
+  webPush.setVapidDetails(subject, publicKey, privateKey);
+  return true;
+}
+
+async function sendWicketPush(event) {
+  if (!pushConfigured || !storageReady() || !event.wicket) return;
+  const payload = JSON.stringify({
+    title: 'Wicket!',
+    body: `${event.state?.battingTeam || 'Live match'} · ${event.score}/${event.wickets} after ${event.state?.overs || '—'} overs`,
+    tag: `krikbuzz-wicket-${event.seq}`,
+    url: '/#matches',
+  });
+  const cursor = PushSubscription.find({ matchKey: MATCH_KEY }).lean().cursor();
+  let batch = [];
+  const sendBatch = async (subscriptions) => Promise.all(subscriptions.map(async (subscription) => {
+    try {
+      await webPush.sendNotification(subscription, payload, { TTL: '60', urgency: 'high' });
+    } catch (error) {
+      if (error.statusCode === 404 || error.statusCode === 410) {
+        await PushSubscription.deleteOne({ endpoint: subscription.endpoint });
+      } else {
+        console.error(`Wicket push delivery failed: ${error.message}`);
+      }
+    }
+  }));
+  for await (const subscription of cursor) {
+    batch.push(subscription);
+    if (batch.length === 100) {
+      await sendBatch(batch);
+      batch = [];
+    }
+  }
+  if (batch.length) await sendBatch(batch);
 }
 
 function serializeState(value) {
@@ -268,6 +395,11 @@ async function saveCommentary(text, event) {
     const recent = state.recentBalls.find((ball) => ball.seq === event.seq);
     if (recent) recent.commentary = text;
     await saveMatchState(state);
+    try {
+      await publishMatchState(state);
+    } catch (error) {
+      console.error(`Commentary state synchronization failed: ${error.message}`);
+    }
   }
   const replayEvent = balls.find((ball) => ball.seq === event.seq);
   if (replayEvent) replayEvent.commentary = text;
@@ -422,6 +554,9 @@ async function saveInningsSummary(event, finalState) {
 }
 
 async function persistDelivery(input) {
+  if (!(await refreshSimulatorLeadership())) {
+    throw new Error('This API instance does not own the match simulator lease');
+  }
   if (process.env.NODE_ENV !== 'test' && !storageReady()) {
     throw new Error('MongoDB is unavailable; refusing to generate an unpersisted delivery');
   }
@@ -477,7 +612,13 @@ async function persistDelivery(input) {
   state = saved;
   balls.push(event);
   balls = balls.slice(-REPLAY_LIMIT);
+  try {
+    await publishMatchState(saved, event);
+  } catch (error) {
+    console.error(`Match state synchronization failed: ${error.message}`);
+  }
   io.to(MATCH_KEY).emit('message', event);
+  void sendWicketPush(event).catch((error) => console.error(`Wicket push fan-out failed: ${error.message}`));
   if (storageReady()) {
     void Commentary.updateOne(
       { matchKey: MATCH_KEY, seq: event.seq },
@@ -537,6 +678,36 @@ async function restoreState() {
   state = createMatchState({ seq, matchCycle, innings: (matchCycle - 1) * 2 + 1 });
   await saveMatchState(state);
   await loadRecentDeliveries();
+}
+
+async function refreshSimulatorLeadership() {
+  if (!simulatorLease) return isSimulatorLeader;
+  if (simulatorLeaseCheck) return simulatorLeaseCheck;
+  simulatorLeaseCheck = (async () => {
+    try {
+      const wasLeader = isSimulatorLeader;
+      if (!(await simulatorLease.renew())) {
+        isSimulatorLeader = false;
+        if (wasLeader) console.warn('This API instance released match simulation leadership');
+        return false;
+      }
+      if (!wasLeader) {
+        await enqueueMatchStateSync(restoreState);
+        if (!(await simulatorLease.renew())) return false;
+        isSimulatorLeader = true;
+        console.log('This API instance acquired match simulation leadership');
+      }
+      return true;
+    } catch (error) {
+      isSimulatorLeader = false;
+      throw error;
+    }
+  })();
+  try {
+    return await simulatorLeaseCheck;
+  } finally {
+    simulatorLeaseCheck = null;
+  }
 }
 
 function eventFromRecord(row) {
@@ -612,6 +783,34 @@ app.get('/api/ready', (_req, res) => {
   });
 });
 
+app.get('/api/push/vapid-public-key', (_req, res) => {
+  if (!pushConfigured) return res.status(503).json({ error: 'Web Push is not configured on this server' });
+  res.json({ publicKey: process.env.VAPID_PUBLIC_KEY.trim() });
+});
+
+app.post('/api/push/subscribe', authenticate, asyncRoute(async (req, res) => {
+  const subscription = req.body || {};
+  if (!validPushEndpoint(subscription.endpoint) || !validPushKeys(subscription.keys)) {
+    return res.status(400).json({ error: 'A valid browser push subscription is required' });
+  }
+  if (!pushConfigured) return res.status(503).json({ error: 'Web Push is not configured on this server' });
+  if (!storageReady()) return res.status(503).json({ error: 'Database is required to save push subscriptions' });
+  await PushSubscription.findOneAndUpdate(
+    { endpoint: subscription.endpoint },
+    { $set: { matchKey: MATCH_KEY, userId: req.user.id, endpoint: subscription.endpoint, keys: subscription.keys } },
+    { upsert: true, new: true, runValidators: true },
+  );
+  res.status(201).json({ ok: true });
+}));
+
+app.post('/api/push/unsubscribe', authenticate, asyncRoute(async (req, res) => {
+  const { endpoint } = req.body || {};
+  if (!validPushEndpoint(endpoint)) return res.status(400).json({ error: 'A valid browser push endpoint is required' });
+  if (!storageReady()) return res.status(503).json({ error: 'Database is required to remove push subscriptions' });
+  await PushSubscription.deleteOne({ matchKey: MATCH_KEY, userId: req.user.id, endpoint });
+  res.json({ ok: true });
+}));
+
 app.get('/api/matches', (_req, res) => res.json([match()]));
 app.get('/api/matches/:id', (req, res) => {
   if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
@@ -646,6 +845,7 @@ app.get('/api/matches/:id/innings-summary', asyncRoute(async (req, res) => {
 
 app.post('/api/matches/:id/simulate', authenticate, requireAdmin, asyncRoute(async (req, res) => {
   if (req.params.id !== MATCH_KEY) return res.status(404).json({ error: 'Match not found' });
+  if (!(await refreshSimulatorLeadership())) return res.status(503).json({ error: 'The match simulator is active on another API instance' });
   const event = await deliver(simulateDelivery(state));
   res.json(event);
 }));
@@ -693,7 +893,15 @@ app.post('/api/matches/:id/chat', authenticate, asyncRoute(async (req, res) => {
   if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Message is required' });
   if (text.trim().length > 240) return res.status(400).json({ error: 'Message must be 240 characters or fewer' });
   if (!storageReady()) return res.status(503).json({ error: 'Database is required to send chat messages' });
-  const rate = canSendChat(req.user.id);
+  let rate;
+  try {
+    rate = upstashChatRateLimiter
+      ? await upstashChatRateLimiter(req.user.id)
+      : canSendChat(req.user.id);
+  } catch (error) {
+    console.error('Upstash chat rate limit failed:', error);
+    return res.status(503).json({ error: 'Chat rate limiting is temporarily unavailable' });
+  }
   if (!rate.allowed) {
     res.set('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
     return res.status(429).json({ error: 'Chat rate limit exceeded; try again shortly', retryAfterMs: rate.retryAfterMs });
@@ -863,6 +1071,7 @@ async function tick() {
   isTicking = true;
   const startedAt = Date.now();
   try {
+    if (!(await refreshSimulatorLeadership())) return;
     await deliver(simulateDelivery(state));
   } catch (error) {
     console.error(`Match simulator tick failed: ${error.message}`);
@@ -875,19 +1084,39 @@ async function tick() {
 async function start() {
   if (process.env.NODE_ENV !== 'test') {
     assertJwtSecret(process.env.JWT_SECRET);
+    pushConfigured = configureWebPush();
     if (!(await connectDatabase(process.env.MONGODB_URL))) {
       throw new Error('MONGODB_URL is required to run the persistent match simulator');
     }
-    await restoreState();
   }
   if (process.env.REDIS_URL) {
     const publisher = createClient({ url: process.env.REDIS_URL });
     const subscriber = publisher.duplicate();
+    const stateSubscriber = publisher.duplicate();
     publisher.on('error', (error) => console.error(`Redis publisher error: ${error.message}`));
     subscriber.on('error', (error) => console.error(`Redis subscriber error: ${error.message}`));
-    await Promise.all([publisher.connect(), subscriber.connect()]);
+    stateSubscriber.on('error', (error) => console.error(`Redis state subscriber error: ${error.message}`));
+    await Promise.all([publisher.connect(), subscriber.connect(), stateSubscriber.connect()]);
     io.adapter(createAdapter(publisher, subscriber));
+    redisPublisher = publisher;
+    simulatorLease = createSimulatorLease(publisher, INSTANCE_ID, { ttlMs: LEASE_TTL_MS });
+    isSimulatorLeader = false;
+    await stateSubscriber.subscribe(MATCH_STATE_CHANNEL, (message) => {
+      void applyRemoteMatchState(message).catch((error) => {
+        console.error(`Redis match-state synchronization failed: ${error.message}`);
+      });
+    });
     console.log('Socket.IO Redis adapter connected');
+  }
+  if (process.env.NODE_ENV !== 'test') await enqueueMatchStateSync(restoreState);
+  if (simulatorLease) {
+    await refreshSimulatorLeadership();
+    if (!isSimulatorLeader) console.log('Another API instance owns the match simulator lease');
+    simulatorLeaseTimer = setInterval(() => {
+      void refreshSimulatorLeadership().catch((error) => {
+        console.error(`Match simulator lease renewal failed: ${error.message}`);
+      });
+    }, LEASE_RENEW_MS);
   }
   httpServer.listen(PORT, () => {
     console.log(`Krikbuzz API listening on ${PORT}`);

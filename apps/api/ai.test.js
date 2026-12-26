@@ -18,6 +18,10 @@ test('disabled Groq uses no provider request',async()=>{
  }
 });
 
+
+
+
+
 test('Groq API key is sent in a header and provider errors remain actionable',async()=>{
  const previousEnabled=process.env.GROQ_ENABLED,previousKey=process.env.GROQ_API_KEY,originalFetch=globalThis.fetch;
  process.env.GROQ_ENABLED='true';

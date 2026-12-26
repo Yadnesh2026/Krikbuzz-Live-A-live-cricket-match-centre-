@@ -4,7 +4,7 @@
 
 Krikbuzz Live is a real-time cricket match centre built to deliver an interactive cricket experience with live score updates, ball-by-ball commentary, AI-powered insights, fan conversations and over predictions.
 
-The platform combines a backend-driven cricket simulator, WebSocket communication, MongoDB persistence and Google's Gemini AI to create an always-live cricket experience.
+The platform combines a backend-driven cricket simulator, WebSocket communication, MongoDB persistence and optional Groq AI features to create an always-live cricket experience.
 
 ---
 
@@ -25,13 +25,15 @@ The platform combines a backend-driven cricket simulator, WebSocket communicatio
 - Sequence-based ball tracking.
 - Missed-ball replay after reconnection.
 - Support for multiple connected fans.
+- Optional Redis adapter for Socket.IO fan-out across API instances.
 
-### 🤖 Gemini AI Integration
+### 🤖 Groq AI Integration
 - AI-generated ball-by-ball cricket commentary.
 - Intelligent Ask the Match assistant.
 - Context-aware answers using stored match statistics.
 - AI-powered fan chat moderation.
 - Protection against abusive messages and unsupported statistical claims.
+- Grounded fallback behavior when Groq is unavailable.
 
 ### 🎯 Over Predictions
 - Predict the runs scored in the next over.
@@ -58,12 +60,13 @@ The platform combines a backend-driven cricket simulator, WebSocket communicatio
 
 | Category | Technologies |
 |---|---|
-| Frontend | React, Vite, JavaScript, CSS |
+| Frontend | HTML, Vite, JavaScript, CSS |
 | Backend | Node.js, Express.js |
 | Database | MongoDB, Mongoose |
 | Real-time | Socket.IO, WebSockets |
-| AI | Google Gemini API |
+| AI | Groq API (optional) |
 | Authentication | JWT |
+| Push notifications | Web Push, VAPID |
 | Version Control | Git, GitHub |
 | Testing | Node.js Test Runner |
 
@@ -77,12 +80,14 @@ Krikbuzz/
 ├── apps/
 │   ├── api/
 │   │   ├── server.js
-│   │   └── ...
+│   │   ├── models.js
+│   │   └── *.test.js
 │   │
 │   └── web/
-│       ├── src/
-│       ├── public/
-│       └── ...
+│       ├── app.js
+│       ├── index.html
+│       ├── style.css
+│       └── public/
 │
 ├── docs/
 ├── .github/
@@ -118,8 +123,19 @@ Create a `.env` file in the project root.
 PORT=4000
 JWT_SECRET=your_secure_jwt_secret
 MONGODB_URL=your_mongodb_connection_string
-GEMINI_API_KEY=your_gemini_api_key
+GROQ_API_KEY=
+GROQ_ENABLED=true
+WEB_ORIGIN=http://localhost:3001
+REDIS_URL=
+UPSTASH_REDIS_REST_URL=
+UPSTASH_REDIS_REST_TOKEN=
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=
+VITE_API_URL=
 ```
+
+Create `JWT_SECRET` from a cryptographically random value of at least 32 bytes. MongoDB and JWT are required for normal API startup. Groq, Redis, Upstash chat rate limiting, and Web Push are optional. To share chat limits between instances, set both Upstash REST credentials. To run multiple API instances, also set the same Upstash TLS `REDIS_URL` on every instance; Redis elects one simulator leader and synchronizes match state between instances. Do not run multiple API instances without Redis. To enable push alerts, generate a VAPID key pair with `npx web-push generate-vapid-keys`, set both keys, and set `VAPID_SUBJECT` to a contact URI such as `mailto:you@example.com`. Set `VITE_API_URL` to the public API origin when the web app and API are deployed separately. `WEB_ORIGIN` must contain the frontend origin (comma-separated when there is more than one).
 
 Never commit your actual `.env` file or API keys.
 
@@ -134,17 +150,17 @@ npm run dev:api
 Open another terminal:
 
 ```bash
-npm run dev --workspace=apps/web
+npm run start:web
 ```
 
-If the frontend workspace command is unavailable, use the scripts defined in `apps/web/package.json`.
+The API and frontend are separate processes; keep MongoDB available while testing authentication, chat, predictions, and persistence. The simulator emits a ball about every three seconds.
 
 ### 6. Open the application
 
 Use the local Vite URL printed in the frontend terminal, typically:
 
 ```text
-http://localhost:5173
+http://localhost:3001
 ```
 
 Backend API:
@@ -170,6 +186,9 @@ http://localhost:4000
 | POST | `/api/matches/:id/chat` | Send fan message |
 | POST | `/api/matches/:id/ask` | Ask the Match AI |
 | POST | `/api/matches/:id/simulate` | Admin match simulation |
+| GET | `/api/push/vapid-public-key` | Public VAPID key for browser push |
+| POST | `/api/push/subscribe` | Save an authenticated browser push subscription |
+| POST | `/api/push/unsubscribe` | Remove an authenticated browser push subscription |
 
 WebSocket connection:
 
@@ -188,8 +207,9 @@ Refer to the backend implementation for exact request formats and authentication
 3. Match data and delivery sequence numbers are persisted in MongoDB.
 4. Socket.IO broadcasts new deliveries to connected fans.
 5. The frontend updates the scoreboard and player statistics in real time.
-6. Gemini generates contextual commentary and answers match-related questions.
+6. Groq optionally assists with grounded commentary, moderation, and innings highlights; Ask the Match answers are composed from server-owned facts.
 7. Fans submit over predictions and earn points based on actual results.
+8. Opted-in, signed-in fans receive background push alerts for wickets.
 
 ---
 
@@ -204,7 +224,7 @@ npm test
 Build the frontend:
 
 ```bash
-npm run build --workspace=apps/web
+npm run build:web
 ```
 
 ---
@@ -217,6 +237,7 @@ npm run build --workspace=apps/web
 - AI chat moderation.
 - Prediction validation and locking.
 - Rate limiting for fan chat.
+- Authenticated, persisted Web Push subscriptions; configure VAPID keys to enable delivery.
 
 ---
 
